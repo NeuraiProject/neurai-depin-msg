@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as lib from '../src/index.js';
-import { context, holder, reply, mockRpc, CH, directory } from './rpc5-helpers.mjs';
-test('external signer can reconstruct RPC 5 bytes; nested signing context is immutable', async () => {
+import { context, holder, reply, mockRpc, CH, directory } from './rpc6-helpers.mjs';
+test('external signer can reconstruct RPC 6 bytes; nested signing context is immutable', async () => {
   const base = await holder(),
     seen = [];
   const identity = {

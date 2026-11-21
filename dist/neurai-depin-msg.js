@@ -52,10 +52,10 @@ var neuraiDepinMsg = (() => {
     buildDepinRequestPreimage: () => buildDepinRequestPreimage,
     buildDepinRpcRequestPreimage: () => buildDepinRpcRequestPreimage,
     buildDepinRpcResponsePreimage: () => buildDepinRpcResponsePreimage,
-    bytesToHex: () => bytesToHex,
+    bytesToHex: () => bytesToHex2,
     callDepinRpc: () => callDepinRpc,
     clearDepinMessages: () => clearDepinMessages,
-    concatBytes: () => concatBytes,
+    concatBytes: () => concatBytes2,
     createDepinRpcRequest: () => createDepinRpcRequest,
     createSoftwareIdentity: () => createSoftwareIdentity,
     decodeChallengeResult: () => decodeChallengeResult,
@@ -81,13 +81,13 @@ var neuraiDepinMsg = (() => {
     getDepinPoolInfo: () => getDepinPoolInfo,
     getDepinTokenAncestors: () => getDepinTokenAncestors,
     hash160: () => hash160,
-    hexToBytes: () => hexToBytes,
+    hexToBytes: () => hexToBytes2,
     isDepinTokenInScope: () => isDepinTokenInScope,
     isVerifiedDepinReply: () => isVerifiedDepinReply,
     isWIF: () => isWIF,
-    kdfSha256: () => kdfSha256,
     listDepinSectionsPrivate: () => listDepinSectionsPrivate,
     listDepinSectionsPublic: () => listDepinSectionsPublic,
+    messageContext: () => messageContext,
     neuraiSignedMessageHash: () => neuraiSignedMessageHash,
     normalizeHex: () => normalizeHex,
     normalizeNetwork: () => normalizeNetwork,
@@ -109,6 +109,7 @@ var neuraiDepinMsg = (() => {
     strictEcdsaCommitment: () => strictEcdsaCommitment,
     submitDepinMessage: () => submitDepinMessage,
     timingSafeEqual: () => timingSafeEqual,
+    transportContext: () => transportContext,
     unwrapMessageFromServer: () => unwrapMessageFromServer,
     validateAndDecryptDepinMessage: () => validateAndDecryptDepinMessage,
     validateDepinSectionToken: () => validateDepinSectionToken,
@@ -118,47 +119,6 @@ var neuraiDepinMsg = (() => {
     wifToHex: () => wifToHex,
     wrapMessageForServer: () => wrapMessageForServer
   });
-
-  // src/bytes.js
-  function concatBytes(...arrays) {
-    const totalLength = arrays.reduce((sum, arr) => sum + arr.length, 0);
-    const result = new Uint8Array(totalLength);
-    let offset = 0;
-    for (const arr of arrays) {
-      result.set(arr, offset);
-      offset += arr.length;
-    }
-    return result;
-  }
-  function hexToBytes(hex2) {
-    if (typeof hex2 !== "string") throw new Error("Hex must be a string");
-    if (hex2.length % 2 !== 0) throw new Error("Hex must have even length");
-    if (!/^[0-9a-fA-F]*$/.test(hex2)) throw new Error("Invalid hex characters");
-    const bytes = new Uint8Array(hex2.length / 2);
-    for (let i = 0; i < hex2.length; i += 2) {
-      bytes[i / 2] = parseInt(hex2.substr(i, 2), 16);
-    }
-    return bytes;
-  }
-  function bytesToHex(bytes) {
-    return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  function normalizeHex(hex2) {
-    if (typeof hex2 !== "string") return null;
-    const trimmed = hex2.trim().toLowerCase();
-    const noPrefix = trimmed.startsWith("0x") ? trimmed.slice(2) : trimmed;
-    if (noPrefix.length === 0) return null;
-    if (!/^[0-9a-f]+$/.test(noPrefix)) return null;
-    if (noPrefix.length % 2 !== 0) return null;
-    return noPrefix;
-  }
-  function timingSafeEqual(a, b) {
-    if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array)) return false;
-    if (a.length !== b.length) return false;
-    let diff = 0;
-    for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-    return diff === 0;
-  }
 
   // node_modules/@noble/hashes/esm/crypto.js
   var crypto2 = typeof globalThis === "object" && "crypto" in globalThis ? globalThis.crypto : void 0;
@@ -215,7 +175,7 @@ var neuraiDepinMsg = (() => {
     typeof Uint8Array.from([]).toHex === "function" && typeof Uint8Array.fromHex === "function"
   ))();
   var hexes = /* @__PURE__ */ Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
-  function bytesToHex2(bytes) {
+  function bytesToHex(bytes) {
     abytes(bytes);
     if (hasHexBuiltin)
       return bytes.toHex();
@@ -235,7 +195,7 @@ var neuraiDepinMsg = (() => {
       return ch - (asciis.a - 10);
     return;
   }
-  function hexToBytes2(hex2) {
+  function hexToBytes(hex2) {
     if (typeof hex2 !== "string")
       throw new Error("hex string expected, got " + typeof hex2);
     if (hasHexBuiltin)
@@ -267,7 +227,7 @@ var neuraiDepinMsg = (() => {
     abytes(data);
     return data;
   }
-  function concatBytes2(...arrays) {
+  function concatBytes(...arrays) {
     let sum = 0;
     for (let i = 0; i < arrays.length; i++) {
       const a = arrays[i];
@@ -565,6 +525,156 @@ var neuraiDepinMsg = (() => {
   // node_modules/@noble/hashes/esm/sha256.js
   var sha2562 = sha256;
 
+  // src/bytes.js
+  function concatBytes2(...arrays) {
+    const totalLength = arrays.reduce((sum, arr) => sum + arr.length, 0);
+    const result = new Uint8Array(totalLength);
+    let offset = 0;
+    for (const arr of arrays) {
+      result.set(arr, offset);
+      offset += arr.length;
+    }
+    return result;
+  }
+  function hexToBytes2(hex2) {
+    if (typeof hex2 !== "string") throw new Error("Hex must be a string");
+    if (hex2.length % 2 !== 0) throw new Error("Hex must have even length");
+    if (!/^[0-9a-fA-F]*$/.test(hex2)) throw new Error("Invalid hex characters");
+    const bytes = new Uint8Array(hex2.length / 2);
+    for (let i = 0; i < hex2.length; i += 2) {
+      bytes[i / 2] = parseInt(hex2.substr(i, 2), 16);
+    }
+    return bytes;
+  }
+  function bytesToHex2(bytes) {
+    return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  function normalizeHex(hex2) {
+    if (typeof hex2 !== "string") return null;
+    const trimmed = hex2.trim().toLowerCase();
+    const noPrefix = trimmed.startsWith("0x") ? trimmed.slice(2) : trimmed;
+    if (noPrefix.length === 0) return null;
+    if (!/^[0-9a-f]+$/.test(noPrefix)) return null;
+    if (noPrefix.length % 2 !== 0) return null;
+    return noPrefix;
+  }
+  function timingSafeEqual(a, b) {
+    if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array)) return false;
+    if (a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+    return diff === 0;
+  }
+
+  // src/serialize.js
+  function writeCompactSize(value) {
+    if (!Number.isInteger(value) || value < 0) {
+      throw new Error("CompactSize must be a non-negative integer");
+    }
+    if (value < 253) {
+      return new Uint8Array([value]);
+    } else if (value <= 65535) {
+      const buf = new Uint8Array(3);
+      buf[0] = 253;
+      buf[1] = value & 255;
+      buf[2] = value >> 8 & 255;
+      return buf;
+    } else if (value <= 4294967295) {
+      const buf = new Uint8Array(5);
+      buf[0] = 254;
+      buf[1] = value & 255;
+      buf[2] = value >> 8 & 255;
+      buf[3] = value >> 16 & 255;
+      buf[4] = value >> 24 & 255;
+      return buf;
+    } else {
+      const buf = new Uint8Array(9);
+      buf[0] = 255;
+      const low = value >>> 0;
+      const high = Math.floor(value / 4294967296) >>> 0;
+      buf[1] = low & 255;
+      buf[2] = low >> 8 & 255;
+      buf[3] = low >> 16 & 255;
+      buf[4] = low >> 24 & 255;
+      buf[5] = high & 255;
+      buf[6] = high >> 8 & 255;
+      buf[7] = high >> 16 & 255;
+      buf[8] = high >> 24 & 255;
+      return buf;
+    }
+  }
+  function readCompactSize(buf, offset) {
+    if (offset >= buf.length) throw new Error("CompactSize: out of bounds");
+    const first = buf[offset];
+    if (first < 253) return { value: first, offset: offset + 1 };
+    if (first === 253) {
+      if (offset + 3 > buf.length) throw new Error("CompactSize: truncated uint16");
+      const value2 = buf[offset + 1] | buf[offset + 2] << 8;
+      if (value2 < 253) throw new Error("CompactSize: non-canonical encoding");
+      return { value: value2, offset: offset + 3 };
+    }
+    if (first === 254) {
+      if (offset + 5 > buf.length) throw new Error("CompactSize: truncated uint32");
+      const value2 = (buf[offset + 1] | buf[offset + 2] << 8 | buf[offset + 3] << 16 | buf[offset + 4] << 24) >>> 0;
+      if (value2 < 65536) throw new Error("CompactSize: non-canonical encoding");
+      return { value: value2, offset: offset + 5 };
+    }
+    if (offset + 9 > buf.length) throw new Error("CompactSize: truncated uint64");
+    let value = 0n;
+    for (let i = 0; i < 8; i++) {
+      value |= BigInt(buf[offset + 1 + i]) << 8n * BigInt(i);
+    }
+    if (value < 0x100000000n) throw new Error("CompactSize: non-canonical encoding");
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error("CompactSize: value too large");
+    }
+    return { value: Number(value), offset: offset + 9 };
+  }
+  function serializeString(str) {
+    const strBytes = new TextEncoder().encode(str);
+    return concatBytes2(writeCompactSize(strBytes.length), strBytes);
+  }
+  function serializeVector(data) {
+    return concatBytes2(writeCompactSize(data.length), data);
+  }
+  function serializeInt64(value) {
+    if (!Number.isSafeInteger(value)) throw new Error("int64 must be a safe integer");
+    const buf = new Uint8Array(8);
+    const low = value >>> 0;
+    const high = Math.floor(value / 4294967296) >>> 0;
+    buf[0] = low & 255;
+    buf[1] = low >> 8 & 255;
+    buf[2] = low >> 16 & 255;
+    buf[3] = low >> 24 & 255;
+    buf[4] = high & 255;
+    buf[5] = high >> 8 & 255;
+    buf[6] = high >> 16 & 255;
+    buf[7] = high >> 24 & 255;
+    return buf;
+  }
+  function readVector(buf, offset, maxLength = Infinity) {
+    const { value: len, offset: afterLen } = readCompactSize(buf, offset);
+    if (len > maxLength) throw new Error("Vector: length exceeds limit");
+    if (afterLen + len > buf.length) throw new Error("Vector: truncated");
+    const data = buf.slice(afterLen, afterLen + len);
+    return { data, offset: afterLen + len };
+  }
+  function readString(buf, offset, maxLength = Infinity) {
+    const { data, offset: after } = readVector(buf, offset, maxLength);
+    return { value: new TextDecoder().decode(data), offset: after };
+  }
+  function readInt64(buf, offset) {
+    if (offset + 8 > buf.length) throw new Error("int64: truncated");
+    let value = 0n;
+    for (let i = 0; i < 8; i++) {
+      value |= BigInt(buf[offset + i]) << 8n * BigInt(i);
+    }
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error("int64: value too large");
+    }
+    return { value: Number(value), offset: offset + 8 };
+  }
+
   // node_modules/@noble/hashes/esm/legacy.js
   var Rho160 = /* @__PURE__ */ Uint8Array.from([
     7,
@@ -699,25 +809,6 @@ var neuraiDepinMsg = (() => {
   async function hash160(data) {
     return ripemd1602(sha2562(data));
   }
-  async function kdfSha256(sharedSecret, outputLen) {
-    const output = new Uint8Array(outputLen);
-    let offset = 0;
-    let counter = 1;
-    while (offset < outputLen) {
-      const counterBytes = new Uint8Array(4);
-      counterBytes[0] = counter >> 24 & 255;
-      counterBytes[1] = counter >> 16 & 255;
-      counterBytes[2] = counter >> 8 & 255;
-      counterBytes[3] = counter & 255;
-      const hash = sha2562(concatBytes(sharedSecret, counterBytes));
-      const remaining = outputLen - offset;
-      const toCopy = Math.min(remaining, 32);
-      output.set(hash.slice(0, toCopy), offset);
-      offset += toCopy;
-      counter++;
-    }
-    return output;
-  }
 
   // src/base58.js
   var BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -746,9 +837,9 @@ var neuraiDepinMsg = (() => {
     return out;
   }
   async function base58CheckEncode(version, payload) {
-    const data = concatBytes(new Uint8Array([version]), payload);
+    const data = concatBytes2(new Uint8Array([version]), payload);
     const checksum = (await doubleSha256(data)).slice(0, 4);
-    return base58Encode(concatBytes(data, checksum));
+    return base58Encode(concatBytes2(data, checksum));
   }
   function base58Decode(str) {
     const bytes = [];
@@ -894,7 +985,7 @@ var neuraiDepinMsg = (() => {
       throw new Error("Strict ECDSA requires a compressed public key");
     }
     const tag = sha2562(new TextEncoder().encode("NeuraiAuthScript"));
-    return sha2562(concatBytes(tag, tag, new Uint8Array([3, 2]), ripemd1602(sha2562(publicKey)), sha2562(new Uint8Array([81]))));
+    return sha2562(concatBytes2(tag, tag, new Uint8Array([3, 2]), ripemd1602(sha2562(publicKey)), sha2562(new Uint8Array([81]))));
   }
   function encodeEcdsaAddress(publicKey, network) {
     const hrp = normalizeNetwork(network) === "mainnet" ? "nq" : "tnq";
@@ -910,7 +1001,7 @@ var neuraiDepinMsg = (() => {
   async function decodeDepinAddress(address, network) {
     try {
       const decoded = await decodeP2PKHAddress(address, network);
-      return { ...decoded, type: "legacy", recipientId: bytesToHex(decoded.payload) };
+      return { ...decoded, type: "legacy", recipientId: bytesToHex2(decoded.payload) };
     } catch (legacyError) {
       try {
         return decodeStrictEcdsaAddress(address, network);
@@ -936,7 +1027,78 @@ var neuraiDepinMsg = (() => {
     if (payload.length !== 32) throw new Error("Strict ECDSA commitment must be 32 bytes");
     const net = hrp === "nq" ? "mainnet" : "test";
     if (network != null && normalizeNetwork(network) !== net) throw new Error("Address network mismatch");
-    return { type: "ecdsa", payload, network: net, recipientId: "03" + bytesToHex(payload) };
+    return { type: "ecdsa", payload, network: net, recipientId: "03" + bytesToHex2(payload) };
+  }
+
+  // src/errors.js
+  var DepinError = class extends Error {
+    constructor(message, code, cause) {
+      super(message);
+      this.name = new.target.name;
+      this.code = code;
+      if (cause !== void 0) this.cause = cause;
+    }
+  };
+  var DepinProtocolError = class extends DepinError {
+    constructor(message, cause) {
+      super(message, "DEPIN_PROTOCOL", cause);
+    }
+  };
+  var DepinReplyAuthenticationError = class extends DepinError {
+    constructor(message, cause) {
+      super(message, "DEPIN_REPLY_AUTH", cause);
+    }
+  };
+  var DepinReplyDecryptionError = class extends DepinError {
+    constructor(message, cause) {
+      super(message, "DEPIN_REPLY_DECRYPT", cause);
+    }
+  };
+  var PoolPinMismatchError = class extends DepinError {
+    constructor(message, cause) {
+      super(message, "DEPIN_PIN_MISMATCH", cause);
+    }
+  };
+  var DepinCapabilityError = class extends DepinError {
+    constructor(message, cause) {
+      super(message, "DEPIN_CAPABILITY", cause);
+    }
+  };
+  var DepinRpcError = class extends Error {
+    constructor(error, context) {
+      super(error.message || "DePIN RPC failed");
+      this.name = "DepinRpcError";
+      this.code = error.code;
+      this.data = error.data ?? {};
+      this.depinError = this.data.depin_error ?? null;
+      this.context = context;
+    }
+  };
+
+  // src/envelope-context.js
+  var MAIN_GENESIS = "00000044d33c0c0ba019be5c0249730424a69cb4c222153322f68c6104484806";
+  var TEST_GENESIS = "000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d";
+  function expectedDepinNetwork(network, expectedNetworkHash) {
+    if (expectedNetworkHash !== void 0) {
+      if (!/^[0-9a-f]{64}$/.test(expectedNetworkHash)) throw new DepinProtocolError("Invalid expected genesis");
+      return expectedNetworkHash;
+    }
+    if (network === "regtest") throw new DepinProtocolError("regtest requires expectedNetworkHash");
+    return normalizeNetwork(network) === "mainnet" ? MAIN_GENESIS : TEST_GENESIS;
+  }
+  function transportContext(use, genesis) {
+    if (use !== "reply" && use !== "submit") throw new Error("Invalid transport context");
+    return sha2562(concatBytes2(serializeString("Neurai/DePIN/" + use + "/v3"), hexToBytes2(expectedDepinNetwork(void 0, genesis))));
+  }
+  function messageContext(fields, genesis) {
+    return sha2562(concatBytes2(
+      serializeString("Neurai/DePIN/message/v3"),
+      hexToBytes2(expectedDepinNetwork(void 0, genesis)),
+      serializeString(fields.token),
+      serializeString(fields.senderAddress),
+      serializeInt64(fields.timestamp),
+      Uint8Array.of(fields.messageTypeByte)
+    ));
   }
 
   // node_modules/@noble/hashes/esm/hmac.js
@@ -1039,14 +1201,14 @@ var neuraiDepinMsg = (() => {
     return hex2 === "" ? _0n : BigInt("0x" + hex2);
   }
   function bytesToNumberBE(bytes) {
-    return hexToNumber(bytesToHex2(bytes));
+    return hexToNumber(bytesToHex(bytes));
   }
   function bytesToNumberLE(bytes) {
     abytes(bytes);
-    return hexToNumber(bytesToHex2(Uint8Array.from(bytes).reverse()));
+    return hexToNumber(bytesToHex(Uint8Array.from(bytes).reverse()));
   }
   function numberToBytesBE(n, len) {
-    return hexToBytes2(n.toString(16).padStart(len * 2, "0"));
+    return hexToBytes(n.toString(16).padStart(len * 2, "0"));
   }
   function numberToBytesLE(n, len) {
     return numberToBytesBE(n, len).reverse();
@@ -1055,7 +1217,7 @@ var neuraiDepinMsg = (() => {
     let res;
     if (typeof hex2 === "string") {
       try {
-        res = hexToBytes2(hex2);
+        res = hexToBytes(hex2);
       } catch (e) {
         throw new Error(title + " must be hex string or Uint8Array, cause: " + e);
       }
@@ -1121,7 +1283,7 @@ var neuraiDepinMsg = (() => {
         out.push(sl);
         len += v.length;
       }
-      return concatBytes2(...out);
+      return concatBytes(...out);
     };
     const genUntil = (seed, pred) => {
       reset();
@@ -1978,9 +2140,9 @@ var neuraiDepinMsg = (() => {
       if (isCompressed) {
         assertCompressionIsSupported();
         const hasEvenY = !Fp.isOdd(y);
-        return concatBytes2(pprefix(hasEvenY), bx);
+        return concatBytes(pprefix(hasEvenY), bx);
       } else {
-        return concatBytes2(Uint8Array.of(4), bx, Fp.toBytes(y));
+        return concatBytes(Uint8Array.of(4), bx, Fp.toBytes(y));
       }
     }
     function pointFromBytes(bytes) {
@@ -2352,7 +2514,7 @@ var neuraiDepinMsg = (() => {
         return encodePoint(Point, this, isCompressed);
       }
       toHex(isCompressed = true) {
-        return bytesToHex2(this.toBytes(isCompressed));
+        return bytesToHex(this.toBytes(isCompressed));
       }
       toString() {
         return `<Point ${this.is0() ? "ZERO" : this.toHex()}>`;
@@ -2482,7 +2644,7 @@ var neuraiDepinMsg = (() => {
       bits2int_modN: "function"
     });
     const randomBytes3 = ecdsaOpts.randomBytes || randomBytes;
-    const hmac2 = ecdsaOpts.hmac || ((key, ...msgs) => hmac(hash, key, concatBytes2(...msgs)));
+    const hmac2 = ecdsaOpts.hmac || ((key, ...msgs) => hmac(hash, key, concatBytes(...msgs)));
     const { Fp, Fn } = Point;
     const { ORDER: CURVE_ORDER, BITS: fnBits } = Fn;
     const { keygen, getPublicKey, getSharedSecret, utils, lengths } = ecdh(Point, ecdsaOpts);
@@ -2535,7 +2697,7 @@ var neuraiDepinMsg = (() => {
         return new Signature(Fn.fromBytes(r), Fn.fromBytes(s), recid);
       }
       static fromHex(hex2, format) {
-        return this.fromBytes(hexToBytes2(hex2), format);
+        return this.fromBytes(hexToBytes(hex2), format);
       }
       addRecoveryBit(recovery) {
         return new Signature(this.r, this.s, recovery);
@@ -2552,7 +2714,7 @@ var neuraiDepinMsg = (() => {
         if (!Fp.isValid(radj))
           throw new Error("recovery id 2 or 3 invalid");
         const x = Fp.toBytes(radj);
-        const R = Point.fromBytes(concatBytes2(pprefix((rec & 1) === 0), x));
+        const R = Point.fromBytes(concatBytes(pprefix((rec & 1) === 0), x));
         const ir = Fn.inv(radj);
         const h = bits2int_modN(ensureBytes("msgHash", messageHash));
         const u1 = Fn.create(-h * ir);
@@ -2570,18 +2732,18 @@ var neuraiDepinMsg = (() => {
       toBytes(format = defaultSigOpts_format) {
         validateSigFormat(format);
         if (format === "der")
-          return hexToBytes2(DER.hexFromSig(this));
+          return hexToBytes(DER.hexFromSig(this));
         const r = Fn.toBytes(this.r);
         const s = Fn.toBytes(this.s);
         if (format === "recovered") {
           if (this.recovery == null)
             throw new Error("recovery bit must be present");
-          return concatBytes2(Uint8Array.of(this.recovery), r, s);
+          return concatBytes(Uint8Array.of(this.recovery), r, s);
         }
-        return concatBytes2(r, s);
+        return concatBytes(r, s);
       }
       toHex(format) {
-        return bytesToHex2(this.toBytes(format));
+        return bytesToHex(this.toBytes(format));
       }
       // TODO: remove
       assertValidity() {
@@ -2599,13 +2761,13 @@ var neuraiDepinMsg = (() => {
         return this.toBytes("der");
       }
       toDERHex() {
-        return bytesToHex2(this.toBytes("der"));
+        return bytesToHex(this.toBytes("der"));
       }
       toCompactRawBytes() {
         return this.toBytes("compact");
       }
       toCompactHex() {
-        return bytesToHex2(this.toBytes("compact"));
+        return bytesToHex(this.toBytes("compact"));
       }
     }
     const bits2int = ecdsaOpts.bits2int || function bits2int_def(bytes) {
@@ -2639,7 +2801,7 @@ var neuraiDepinMsg = (() => {
         const e = extraEntropy === true ? randomBytes3(lengths.secretKey) : extraEntropy;
         seedArgs.push(ensureBytes("extraEntropy", e));
       }
-      const seed = concatBytes2(...seedArgs);
+      const seed = concatBytes(...seedArgs);
       const m = h1int;
       function k2sig(kBytes) {
         const k = bits2int(kBytes);
@@ -2871,19 +3033,19 @@ var neuraiDepinMsg = (() => {
     } else {
       throw new Error("Invalid WIF: unexpected length " + payload.length);
     }
-    return bytesToHex(privateKeyBytes);
+    return bytesToHex2(privateKeyBytes);
   }
   async function normalizePrivateKeyTo32Bytes(wifOrHex) {
     if (typeof wifOrHex !== "string" || wifOrHex.length === 0) {
       throw new Error("Private key is required");
     }
     if (isWIF(wifOrHex)) {
-      return hexToBytes(await wifToHex(wifOrHex));
+      return hexToBytes2(await wifToHex(wifOrHex));
     }
     const norm = normalizeHex(wifOrHex);
     if (!norm) throw new Error("Private key must be WIF or 64-hex");
     if (norm.length !== 64) throw new Error("Private key must be 32 bytes (64 hex chars)");
-    return hexToBytes(norm);
+    return hexToBytes2(norm);
   }
   function parsePublicKey(pubKeyHexOrBytes) {
     let bytes;
@@ -2892,7 +3054,7 @@ var neuraiDepinMsg = (() => {
     } else {
       const norm = normalizeHex(pubKeyHexOrBytes);
       if (!norm) throw new Error("Public key must be hex or bytes");
-      bytes = hexToBytes(norm);
+      bytes = hexToBytes2(norm);
     }
     if (bytes.length !== 33 && bytes.length !== 65) {
       throw new Error("Public key must be 33 or 65 bytes; got " + bytes.length);
@@ -2905,7 +3067,7 @@ var neuraiDepinMsg = (() => {
     }
     return {
       bytes,
-      pointId: bytesToHex(point.toRawBytes(true))
+      pointId: bytesToHex2(point.toRawBytes(true))
     };
   }
   function derivePublicKeyForms(privKeyBytes) {
@@ -2916,7 +3078,7 @@ var neuraiDepinMsg = (() => {
   }
   function privateKeyMatchesPublicKey(privKeyBytes, pubKeyHexOrBytes) {
     const parsed = parsePublicKey(pubKeyHexOrBytes);
-    const derived = bytesToHex(secp256k1.getPublicKey(privKeyBytes, true));
+    const derived = bytesToHex2(secp256k1.getPublicKey(privKeyBytes, true));
     return parsed.pointId === derived;
   }
 
@@ -3473,114 +3635,40 @@ var neuraiDepinMsg = (() => {
     };
   });
 
-  // src/serialize.js
-  function writeCompactSize(value) {
-    if (!Number.isInteger(value) || value < 0) {
-      throw new Error("CompactSize must be a non-negative integer");
-    }
-    if (value < 253) {
-      return new Uint8Array([value]);
-    } else if (value <= 65535) {
-      const buf = new Uint8Array(3);
-      buf[0] = 253;
-      buf[1] = value & 255;
-      buf[2] = value >> 8 & 255;
-      return buf;
-    } else if (value <= 4294967295) {
-      const buf = new Uint8Array(5);
-      buf[0] = 254;
-      buf[1] = value & 255;
-      buf[2] = value >> 8 & 255;
-      buf[3] = value >> 16 & 255;
-      buf[4] = value >> 24 & 255;
-      return buf;
-    } else {
-      const buf = new Uint8Array(9);
-      buf[0] = 255;
-      const low = value >>> 0;
-      const high = Math.floor(value / 4294967296) >>> 0;
-      buf[1] = low & 255;
-      buf[2] = low >> 8 & 255;
-      buf[3] = low >> 16 & 255;
-      buf[4] = low >> 24 & 255;
-      buf[5] = high & 255;
-      buf[6] = high >> 8 & 255;
-      buf[7] = high >> 16 & 255;
-      buf[8] = high >> 24 & 255;
-      return buf;
-    }
+  // node_modules/@noble/hashes/esm/hkdf.js
+  function extract(hash, ikm, salt) {
+    ahash(hash);
+    if (salt === void 0)
+      salt = new Uint8Array(hash.outputLen);
+    return hmac(hash, toBytes(salt), toBytes(ikm));
   }
-  function readCompactSize(buf, offset) {
-    if (offset >= buf.length) throw new Error("CompactSize: out of bounds");
-    const first = buf[offset];
-    if (first < 253) return { value: first, offset: offset + 1 };
-    if (first === 253) {
-      if (offset + 3 > buf.length) throw new Error("CompactSize: truncated uint16");
-      const value2 = buf[offset + 1] | buf[offset + 2] << 8;
-      if (value2 < 253) throw new Error("CompactSize: non-canonical encoding");
-      return { value: value2, offset: offset + 3 };
+  var HKDF_COUNTER = /* @__PURE__ */ Uint8Array.from([0]);
+  var EMPTY_BUFFER = /* @__PURE__ */ Uint8Array.of();
+  function expand(hash, prk, info, length = 32) {
+    ahash(hash);
+    anumber(length);
+    const olen = hash.outputLen;
+    if (length > 255 * olen)
+      throw new Error("Length should be <= 255*HashLen");
+    const blocks = Math.ceil(length / olen);
+    if (info === void 0)
+      info = EMPTY_BUFFER;
+    const okm = new Uint8Array(blocks * olen);
+    const HMAC2 = hmac.create(hash, prk);
+    const HMACTmp = HMAC2._cloneInto();
+    const T = new Uint8Array(HMAC2.outputLen);
+    for (let counter = 0; counter < blocks; counter++) {
+      HKDF_COUNTER[0] = counter + 1;
+      HMACTmp.update(counter === 0 ? EMPTY_BUFFER : T).update(info).update(HKDF_COUNTER).digestInto(T);
+      okm.set(T, olen * counter);
+      HMAC2._cloneInto(HMACTmp);
     }
-    if (first === 254) {
-      if (offset + 5 > buf.length) throw new Error("CompactSize: truncated uint32");
-      const value2 = (buf[offset + 1] | buf[offset + 2] << 8 | buf[offset + 3] << 16 | buf[offset + 4] << 24) >>> 0;
-      if (value2 < 65536) throw new Error("CompactSize: non-canonical encoding");
-      return { value: value2, offset: offset + 5 };
-    }
-    if (offset + 9 > buf.length) throw new Error("CompactSize: truncated uint64");
-    let value = 0n;
-    for (let i = 0; i < 8; i++) {
-      value |= BigInt(buf[offset + 1 + i]) << 8n * BigInt(i);
-    }
-    if (value < 0x100000000n) throw new Error("CompactSize: non-canonical encoding");
-    if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
-      throw new Error("CompactSize: value too large");
-    }
-    return { value: Number(value), offset: offset + 9 };
+    HMAC2.destroy();
+    HMACTmp.destroy();
+    clean(T, HKDF_COUNTER);
+    return okm.slice(0, length);
   }
-  function serializeString(str) {
-    const strBytes = new TextEncoder().encode(str);
-    return concatBytes(writeCompactSize(strBytes.length), strBytes);
-  }
-  function serializeVector(data) {
-    return concatBytes(writeCompactSize(data.length), data);
-  }
-  function serializeInt64(value) {
-    if (!Number.isSafeInteger(value)) throw new Error("int64 must be a safe integer");
-    const buf = new Uint8Array(8);
-    const low = value >>> 0;
-    const high = Math.floor(value / 4294967296) >>> 0;
-    buf[0] = low & 255;
-    buf[1] = low >> 8 & 255;
-    buf[2] = low >> 16 & 255;
-    buf[3] = low >> 24 & 255;
-    buf[4] = high & 255;
-    buf[5] = high >> 8 & 255;
-    buf[6] = high >> 16 & 255;
-    buf[7] = high >> 24 & 255;
-    return buf;
-  }
-  function readVector(buf, offset, maxLength = Infinity) {
-    const { value: len, offset: afterLen } = readCompactSize(buf, offset);
-    if (len > maxLength) throw new Error("Vector: length exceeds limit");
-    if (afterLen + len > buf.length) throw new Error("Vector: truncated");
-    const data = buf.slice(afterLen, afterLen + len);
-    return { data, offset: afterLen + len };
-  }
-  function readString(buf, offset, maxLength = Infinity) {
-    const { data, offset: after } = readVector(buf, offset, maxLength);
-    return { value: new TextDecoder().decode(data), offset: after };
-  }
-  function readInt64(buf, offset) {
-    if (offset + 8 > buf.length) throw new Error("int64: truncated");
-    let value = 0n;
-    for (let i = 0; i < 8; i++) {
-      value |= BigInt(buf[offset + i]) << 8n * BigInt(i);
-    }
-    if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
-      throw new Error("int64: value too large");
-    }
-    return { value: Number(value), offset: offset + 8 };
-  }
+  var hkdf = (hash, ikm, salt, info, length) => expand(hash, extract(hash, ikm, salt), info, length);
 
   // src/ecies.js
   var _rng = null;
@@ -3599,19 +3687,30 @@ var neuraiDepinMsg = (() => {
     crypto.getRandomValues(bytes);
     return bytes;
   }
-  async function aes256GcmEncrypt(plaintext, key, nonce) {
+  async function aes256GcmEncrypt(plaintext, key, nonce, aad) {
     if (key.length !== 32) throw new Error("Key must be 32 bytes");
     if (nonce.length !== 12) throw new Error("Nonce must be 12 bytes");
-    const out = gcm(key, nonce).encrypt(plaintext);
+    const out = gcm(key, nonce, aad).encrypt(plaintext);
     return { ciphertext: out.slice(0, -16), tag: out.slice(-16) };
   }
-  async function aes256GcmDecrypt(ciphertext, key, nonce, tag) {
+  async function aes256GcmDecrypt(ciphertext, key, nonce, tag, aad) {
     if (key.length !== 32) throw new Error("Key must be 32 bytes");
     if (nonce.length !== 12) throw new Error("Nonce must be 12 bytes");
     if (tag.length !== 16) throw new Error("Tag must be 16 bytes");
-    return gcm(key, nonce).decrypt(concatBytes(ciphertext, tag));
+    return gcm(key, nonce, aad).decrypt(concatBytes2(ciphertext, tag));
   }
-  async function eciesEncrypt(plaintext, recipientPubKeys) {
+  function requireContext(context) {
+    if (!(context instanceof Uint8Array) || context.length !== 32) throw new Error("A 32-byte envelope context is required");
+  }
+  function keyCommitment(context, key) {
+    return sha2562(concatBytes2(serializeString("Neurai/DePIN/commit/v3"), context, key));
+  }
+  function wrapKey(secret, context, ephemeralPubKey, id) {
+    const info = concatBytes2(serializeString("Neurai/DePIN/wrap/v3"), serializeVector(ephemeralPubKey), serializeVector(recipientWireId(id)));
+    return hkdf(sha2562, secret, context, info, 32);
+  }
+  async function eciesEncrypt(plaintext, recipientPubKeys, context) {
+    requireContext(context);
     let ephemeralPrivKey;
     for (let attempt = 0; attempt < 128; attempt++) {
       ephemeralPrivKey = randomBytes2(32);
@@ -3623,15 +3722,16 @@ var neuraiDepinMsg = (() => {
     if (!Array.isArray(recipientPubKeys) || recipientPubKeys.length < 1 || recipientPubKeys.length > 50)
       throw new Error("Invalid ECIES recipient count");
     const ephemeralPubKey = secp256k1.getPublicKey(ephemeralPrivKey, true);
-    const aesKey = await kdfSha256(ephemeralPrivKey, 32);
+    const aesKey = randomBytes2(32);
+    const commitment = keyCommitment(context, aesKey);
     const nonce = randomBytes2(12);
-    const { ciphertext, tag } = await aes256GcmEncrypt(plaintext, aesKey, nonce);
-    const payload = concatBytes(nonce, ciphertext, tag);
+    const { ciphertext, tag } = await aes256GcmEncrypt(plaintext, aesKey, nonce, context);
+    const payload = concatBytes2(nonce, ciphertext, tag);
     const recipientKeys = /* @__PURE__ */ new Map();
     for (const recipientPubKey of recipientPubKeys) {
       const descriptor = recipientPubKey && typeof recipientPubKey === "object" && !(recipientPubKey instanceof Uint8Array) ? recipientPubKey : null;
       const { bytes: keyBytes } = parsePublicKey(descriptor ? descriptor.publicKey : recipientPubKey);
-      let recipientId = bytesToHex(await hash160(keyBytes));
+      let recipientId = bytesToHex2(await hash160(keyBytes));
       if (descriptor) {
         if (!await pubKeyMatchesAddress(keyBytes, descriptor.address, descriptor.network))
           throw new Error("Recipient public key does not match address");
@@ -3639,58 +3739,57 @@ var neuraiDepinMsg = (() => {
       }
       const sharedPointCompressed = secp256k1.getSharedSecret(ephemeralPrivKey, keyBytes, true);
       const sharedSecret = await sha2563(sharedPointCompressed);
-      const encKey = await kdfSha256(sharedSecret, 32);
+      const encKey = wrapKey(sharedSecret, context, ephemeralPubKey, recipientId);
       const recipientNonce = randomBytes2(12);
       const { ciphertext: encryptedAESKey, tag: recipientTag } = await aes256GcmEncrypt(aesKey, encKey, recipientNonce);
-      const recipientPackage = concatBytes(recipientNonce, encryptedAESKey, recipientTag);
+      const recipientPackage = concatBytes2(recipientNonce, encryptedAESKey, recipientTag);
       const keyHashHex = recipientId;
       if (recipientKeys.has(keyHashHex)) {
         throw new Error("Duplicate recipient key (same hash160): " + keyHashHex);
       }
       recipientKeys.set(keyHashHex, recipientPackage);
     }
-    return { ephemeralPubKey, encryptedPayload: payload, recipientKeys };
+    return { version: 3, commitment, ephemeralPubKey, encryptedPayload: payload, recipientKeys };
   }
   function compareUint160(a, b) {
     for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
     return a.length - b.length;
   }
-  function recipientWireId(id, version) {
-    if (/^[0-9a-f]{40}$/.test(id)) return hexToBytes((version === 2 ? "00" : "") + id);
-    if (version === 2 && /^03[0-9a-f]{64}$/.test(id)) return hexToBytes(id);
+  function recipientWireId(id) {
+    if (/^[0-9a-f]{40}$/.test(id)) return hexToBytes2("00" + id);
+    if (/^03[0-9a-f]{64}$/.test(id)) return hexToBytes2(id);
     throw new Error("Invalid typed recipient id");
   }
   function serializeEciesMessage(msg) {
-    const version = [...msg.recipientKeys.keys()].some((id) => id.length === 66) ? 2 : 1;
-    const entries = [...msg.recipientKeys].map(([id, pkg]) => ({ id: recipientWireId(id, version), pkg }));
+    if (msg.commitment?.length !== 32) throw new Error("Invalid key commitment");
+    const entries = [...msg.recipientKeys].map(([id, pkg]) => ({ id: recipientWireId(id), pkg }));
     entries.sort((a, b) => compareUint160(a.id, b.id));
-    const parts = version === 2 ? [new Uint8Array([0, 2])] : [];
-    parts.push(serializeVector(msg.ephemeralPubKey), serializeVector(msg.encryptedPayload), writeCompactSize(entries.length));
+    const parts = [Uint8Array.of(0, 3)];
+    parts.push(serializeVector(msg.ephemeralPubKey), msg.commitment, serializeVector(msg.encryptedPayload), writeCompactSize(entries.length));
     for (const { id, pkg } of entries) {
       parts.push(id, serializeVector(pkg));
     }
-    const result = concatBytes(...parts);
+    const result = concatBytes2(...parts);
     deserializeEciesMessage(result);
     return result;
   }
   function deserializeEciesMessage(serialized, options = {}) {
     const maxPlaintext = options.maxPlaintext ?? 4 * 1024 * 1024;
     const maxRecipients = options.maxRecipients ?? 50;
-    const maxBytes = options.maxBytes ?? 82 + maxPlaintext + 94 * maxRecipients;
-    if (!Number.isInteger(maxPlaintext) || maxPlaintext < 1 || maxPlaintext > 4 * 1024 * 1024 || !Number.isInteger(maxRecipients) || maxRecipients < 1 || maxRecipients > 50 || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 82 + 4 * 1024 * 1024 + 94 * 50)
+    const maxBytes = options.maxBytes ?? 114 + maxPlaintext + 94 * maxRecipients;
+    if (!Number.isInteger(maxPlaintext) || maxPlaintext < 1 || maxPlaintext > 4 * 1024 * 1024 || !Number.isInteger(maxRecipients) || maxRecipients < 1 || maxRecipients > 50 || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 114 + 4 * 1024 * 1024 + 94 * 50)
       throw new Error("Invalid ECIES parser limits");
     if (!(serialized instanceof Uint8Array) || serialized.length > maxBytes) throw new Error("Invalid ECIES wire budget");
     if (options.allowTrailing) throw new Error("Trailing ECIES bytes are not permitted");
-    let offset = 0, version = 1;
-    if (serialized[0] === 0) {
-      if (serialized[1] !== 2) throw new Error("Unsupported ECIES version");
-      version = 2;
-      offset = 2;
-    }
+    if (serialized[0] !== 0 || serialized[1] !== 3) throw new Error("Unsupported ECIES version");
+    let offset = 2;
     const ephem = readVector(serialized, offset, 33);
     offset = ephem.offset;
     if (ephem.data.length !== 33) throw new Error("ECIES ephemeral key must be compressed");
     parsePublicKey(ephem.data);
+    const commitment = serialized.slice(offset, offset + 32);
+    if (commitment.length !== 32) throw new Error("Truncated key commitment");
+    offset += 32;
     const payload = readVector(serialized, offset, maxPlaintext + 28);
     offset = payload.offset;
     if (payload.data.length < 29) throw new Error("ECIES payload is empty or truncated");
@@ -3698,10 +3797,10 @@ var neuraiDepinMsg = (() => {
     offset = count.offset;
     if (count.value < 1 || count.value > maxRecipients) throw new Error("Invalid ECIES recipient count");
     const recipientKeys = /* @__PURE__ */ new Map();
-    let previous = null, hasStrict = false;
+    let previous = null;
     for (let i = 0; i < count.value; i++) {
       const start = offset;
-      const type = version === 2 ? serialized[offset++] : 0;
+      const type = serialized[offset++];
       if (type !== 0 && type !== 3) throw new Error("Unknown ECIES recipient type");
       const length = type === 3 ? 32 : 20;
       if (offset + length > serialized.length) throw new Error("Truncated ECIES recipient id");
@@ -3713,19 +3812,18 @@ var neuraiDepinMsg = (() => {
       const pkg = readVector(serialized, offset, 60);
       offset = pkg.offset;
       if (pkg.data.length !== 60) throw new Error("ECIES wrapped key must be 60 bytes");
-      hasStrict ||= type === 3;
-      recipientKeys.set((type === 3 ? "03" : "") + bytesToHex(payloadId), pkg.data);
+      recipientKeys.set((type === 3 ? "03" : "") + bytesToHex2(payloadId), pkg.data);
     }
-    if (version === 2 && !hasStrict) throw new Error("Noncanonical Legacy-only ECIES v2");
     if (offset !== serialized.length) throw new Error("ECIES trailing bytes");
-    return { version, ephemeralPubKey: ephem.data, encryptedPayload: payload.data, recipientKeys };
+    return { version: 3, commitment, ephemeralPubKey: ephem.data, encryptedPayload: payload.data, recipientKeys };
   }
-  async function eciesDecrypt(msg, privKeyBytes, address) {
+  async function eciesDecrypt(msg, privKeyBytes, context, address) {
+    requireContext(context);
     const forms = derivePublicKeyForms(privKeyBytes);
     let candidateIds = [
-      bytesToHex(await hash160(forms.compressed)),
-      bytesToHex(await hash160(forms.uncompressed)),
-      "03" + bytesToHex(strictEcdsaCommitment(forms.compressed))
+      bytesToHex2(await hash160(forms.compressed)),
+      bytesToHex2(await hash160(forms.uncompressed)),
+      "03" + bytesToHex2(strictEcdsaCommitment(forms.compressed))
     ];
     if (address !== void 0) {
       const decoded = await decodeDepinAddress(address);
@@ -3733,47 +3831,27 @@ var neuraiDepinMsg = (() => {
       if (!await pubKeyMatchesAddress(form, address)) throw new Error("Decryption key does not match identity address");
       candidateIds = [decoded.recipientId];
     }
-    const packages = [];
-    for (const id of candidateIds) {
-      const pkg = msg.recipientKeys.get(id);
-      if (pkg) packages.push(pkg);
-    }
-    if (packages.length === 0) return null;
+    const id = candidateIds.find((candidate) => msg.recipientKeys.has(candidate));
+    return decryptForRecipientId(msg, privKeyBytes, context, id);
+  }
+  async function decryptForRecipientId(msg, privKeyBytes, context, id) {
+    requireContext(context);
+    if (!msg.recipientKeys.has(id)) return null;
+    const pkg = msg.recipientKeys.get(id);
+    const shared = await sha2563(secp256k1.getSharedSecret(privKeyBytes, msg.ephemeralPubKey, true));
+    const wrappingKey = wrapKey(shared, context, msg.ephemeralPubKey, id);
+    const key = await aes256GcmDecrypt(pkg.slice(12, -16), wrappingKey, pkg.slice(0, 12), pkg.slice(-16));
+    if (!timingSafeEqual(keyCommitment(context, key), msg.commitment)) throw new Error("Envelope key commitment mismatch");
     const payload = msg.encryptedPayload;
-    if (payload.length < 12 + 1 + 16) return null;
-    const payloadNonce = payload.slice(0, 12);
-    const ciphertext = payload.slice(12, payload.length - 16);
-    const payloadTag = payload.slice(payload.length - 16);
-    const sharedPointCompressed = secp256k1.getSharedSecret(privKeyBytes, msg.ephemeralPubKey, true);
-    const sharedSecret = await sha2563(sharedPointCompressed);
-    const encKey = await kdfSha256(sharedSecret, 32);
-    for (const recipientPackage of packages) {
-      if (recipientPackage.length < 12 + 32 + 16) continue;
-      const recipientNonce = recipientPackage.slice(0, 12);
-      const encryptedAESKey = recipientPackage.slice(12, recipientPackage.length - 16);
-      const recipientTag = recipientPackage.slice(recipientPackage.length - 16);
-      let aesKey;
-      try {
-        aesKey = await aes256GcmDecrypt(encryptedAESKey, encKey, recipientNonce, recipientTag);
-      } catch {
-        continue;
-      }
-      if (aesKey.length !== 32) continue;
-      try {
-        return await aes256GcmDecrypt(ciphertext, aesKey, payloadNonce, payloadTag);
-      } catch {
-        continue;
-      }
-    }
-    return null;
+    return aes256GcmDecrypt(payload.slice(12, -16), key, payload.slice(0, 12), payload.slice(-16), context);
   }
 
   // src/scope.js
   var DEPIN_ROOT_RE = /^&[A-Z0-9._]{3,}$/;
   var DEPIN_SUB_RE = /^&[A-Z0-9._]+\/[A-Z0-9._/]+$/;
-  var MAX_DEPIN_TOKEN_LENGTH = 121;
+  var MAX_DEPIN_TOKEN_LENGTH = 120;
   function validateDepinSectionToken(token, options = {}) {
-    const { maxLength = MAX_DEPIN_TOKEN_LENGTH } = options;
+    const maxLength = Number.isFinite(options.maxLength) ? Math.min(options.maxLength, MAX_DEPIN_TOKEN_LENGTH) : MAX_DEPIN_TOKEN_LENGTH;
     if (typeof token !== "string" || token.length === 0) {
       return { valid: false, error: "Token is required", parts: null };
     }
@@ -3804,7 +3882,10 @@ var neuraiDepinMsg = (() => {
     const msg = validateDepinSectionToken(messageToken);
     const scope = validateDepinSectionToken(requestedRootOrSection);
     if (!msg.valid || !scope.valid) return false;
-    return messageToken === requestedRootOrSection || messageToken.startsWith(requestedRootOrSection + "/");
+    return matchesDepinSection(messageToken, requestedRootOrSection);
+  }
+  function matchesDepinSection(token, scope) {
+    return typeof scope === "string" && scope.length > 0 && (token === scope || token.startsWith(scope + "/"));
   }
   function getDepinTokenAncestors(token, stopAt) {
     const v = validateDepinSectionToken(token);
@@ -3847,7 +3928,7 @@ var neuraiDepinMsg = (() => {
     throw new Error('messageType must be "private" or "group"');
   }
   function buildPreimageBytes({ token, senderAddress, timestamp, messageTypeByte, encryptedPayload }) {
-    return concatBytes(
+    return concatBytes2(
       serializeString(token),
       serializeString(senderAddress),
       serializeInt64(timestamp),
@@ -3855,13 +3936,17 @@ var neuraiDepinMsg = (() => {
       serializeVector(encryptedPayload)
     );
   }
-  async function computeDepinMessageHashBytes(fields) {
-    return doubleSha256(buildPreimageBytes(fields));
+  async function computeDepinMessageHashBytes(fields, options) {
+    const context = messageContext(fields, expectedDepinNetwork(options.network, options.expectedNetworkHash));
+    return doubleSha256(concatBytes2(context, serializeVector(fields.encryptedPayload)));
+  }
+  function assertBuildToken(token) {
+    if (!token) throw new Error("Token is required");
+    const check = validateDepinSectionToken(token);
+    if (!check.valid) throw new Error("Invalid DePIN token: " + check.error);
   }
   async function prepareBuildInputs(params) {
-    if (!params.token) throw new Error("Token is required");
-    const tokenCheck = validateDepinSectionToken(params.token);
-    if (!tokenCheck.valid) throw new Error("Invalid DePIN token: " + tokenCheck.error);
+    assertBuildToken(params.token);
     if (!params.senderAddress) throw new Error("Sender address is required");
     if (!params.senderPubKey) throw new Error("Sender public key is required");
     const senderKey = parsePublicKey(params.senderPubKey);
@@ -3879,7 +3964,7 @@ var neuraiDepinMsg = (() => {
     for (const recipient of params.recipientPubKeys) {
       const descriptor = recipient && typeof recipient === "object" && !(recipient instanceof Uint8Array) ? recipient : null;
       const parsed = parsePublicKey(descriptor ? descriptor.publicKey : recipient);
-      let id = bytesToHex(await hash160(parsed.bytes));
+      let id = bytesToHex2(await hash160(parsed.bytes));
       if (descriptor) {
         if (!await pubKeyMatchesAddress(parsed.bytes, descriptor.address, params.network))
           throw new Error("Recipient public key does not match address");
@@ -3909,12 +3994,16 @@ var neuraiDepinMsg = (() => {
     if (privateKeyHex.length !== 64) {
       throw new Error("Private key must be 64 hex characters (or WIF format)");
     }
-    const privateKey = hexToBytes(privateKeyHex);
+    const privateKey = hexToBytes2(privateKeyHex);
     if (!privateKeyMatchesPublicKey(privateKey, senderKey.bytes)) {
       throw new Error("privateKey does not correspond to senderPubKey; Core would reject the signature");
     }
     const messageBytes = new TextEncoder().encode(params.message);
-    const eciesMsg = await eciesEncrypt(messageBytes, recipientKeyBytes);
+    const eciesMsg = await eciesEncrypt(
+      messageBytes,
+      recipientKeyBytes,
+      messageContext({ ...params, messageTypeByte: messageType.byte }, expectedDepinNetwork(params.network, params.expectedNetworkHash))
+    );
     const encryptedPayload = serializeEciesMessage(eciesMsg);
     const fields = {
       token: params.token,
@@ -3923,14 +4012,14 @@ var neuraiDepinMsg = (() => {
       messageTypeByte: messageType.byte,
       encryptedPayload
     };
-    const messageHashBytes = await computeDepinMessageHashBytes(fields);
-    const messageHash = bytesToHex(messageHashBytes.slice().reverse());
+    const messageHashBytes = await computeDepinMessageHashBytes(fields, params);
+    const messageHash = bytesToHex2(messageHashBytes.slice().reverse());
     const signature = secp256k1.sign(messageHashBytes, privateKey).toDERRawBytes();
-    const serialized = concatBytes(buildPreimageBytes(fields), serializeVector(signature));
+    const serialized = concatBytes2(buildPreimageBytes(fields), serializeVector(signature));
     return {
-      hex: bytesToHex(serialized),
+      hex: bytesToHex2(serialized),
       messageHash,
-      messageHashBytes: bytesToHex(messageHashBytes),
+      messageHashBytes: bytesToHex2(messageHashBytes),
       encryptedSize: encryptedPayload.length,
       recipientCount: recipientKeyBytes.length,
       messageType: messageType.str
@@ -3939,7 +4028,11 @@ var neuraiDepinMsg = (() => {
   async function buildDepinPreimage(params) {
     const { messageType, recipientKeyBytes } = await prepareBuildInputs(params);
     const messageBytes = new TextEncoder().encode(params.message);
-    const eciesMsg = await eciesEncrypt(messageBytes, recipientKeyBytes);
+    const eciesMsg = await eciesEncrypt(
+      messageBytes,
+      recipientKeyBytes,
+      messageContext({ ...params, messageTypeByte: messageType.byte }, expectedDepinNetwork(params.network, params.expectedNetworkHash))
+    );
     const encryptedPayload = serializeEciesMessage(eciesMsg);
     const fields = {
       token: params.token,
@@ -3948,11 +4041,11 @@ var neuraiDepinMsg = (() => {
       messageTypeByte: messageType.byte,
       encryptedPayload
     };
-    const messageDigest = await computeDepinMessageHashBytes(fields);
+    const messageDigest = await computeDepinMessageHashBytes(fields, params);
     return {
-      encryptedPayloadHex: bytesToHex(encryptedPayload),
+      encryptedPayloadHex: bytesToHex2(encryptedPayload),
       messageDigest: messageDigest.slice(),
-      messageDigestHex: bytesToHex(messageDigest),
+      messageDigestHex: bytesToHex2(messageDigest),
       messageType: messageType.str,
       messageTypeByte: messageType.byte,
       encryptedSize: encryptedPayload.length,
@@ -3960,7 +4053,7 @@ var neuraiDepinMsg = (() => {
     };
   }
   async function assembleDepinMessage(params, signatureHexOrBytes) {
-    if (!params.token) throw new Error("Token is required");
+    assertBuildToken(params.token);
     if (!params.senderAddress) throw new Error("Sender address is required");
     if (!params.encryptedPayloadHex) throw new Error("encryptedPayloadHex is required");
     const messageType = normalizeMessageType(params.messageType);
@@ -3970,12 +4063,12 @@ var neuraiDepinMsg = (() => {
     if (!signatureHexOrBytes) throw new Error("signature is required");
     const normalizedPayload = normalizeHex(params.encryptedPayloadHex);
     if (!normalizedPayload) throw new Error("Invalid encryptedPayloadHex");
-    const encryptedPayload = hexToBytes(normalizedPayload);
+    const encryptedPayload = hexToBytes2(normalizedPayload);
     let signature;
     if (typeof signatureHexOrBytes === "string") {
       const norm = normalizeHex(signatureHexOrBytes);
       if (!norm) throw new Error("Invalid signature hex");
-      signature = hexToBytes(norm);
+      signature = hexToBytes2(norm);
     } else {
       signature = signatureHexOrBytes;
     }
@@ -3995,26 +4088,26 @@ var neuraiDepinMsg = (() => {
       messageTypeByte: messageType.byte,
       encryptedPayload
     };
-    const messageHashBytes = await computeDepinMessageHashBytes(fields);
-    const messageHash = bytesToHex(messageHashBytes.slice().reverse());
-    const serialized = concatBytes(buildPreimageBytes(fields), serializeVector(signature));
+    const messageHashBytes = await computeDepinMessageHashBytes(fields, params);
+    const messageHash = bytesToHex2(messageHashBytes.slice().reverse());
+    const serialized = concatBytes2(buildPreimageBytes(fields), serializeVector(signature));
     return {
-      hex: bytesToHex(serialized),
+      hex: bytesToHex2(serialized),
       messageHash,
-      messageHashBytes: bytesToHex(messageHashBytes),
+      messageHashBytes: bytesToHex2(messageHashBytes),
       encryptedSize: encryptedPayload.length,
       messageType: messageType.str
     };
   }
   async function parseDepinMessage(hexOrBytes, options = {}) {
-    const { maxPayloadBytes = 82 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS } = options;
+    const { maxPayloadBytes = 114 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS } = options;
     let bytes;
     if (hexOrBytes instanceof Uint8Array) {
       bytes = hexOrBytes;
     } else {
       const norm = normalizeHex(hexOrBytes);
       if (!norm) throw new Error("Invalid message hex");
-      bytes = hexToBytes(norm);
+      bytes = hexToBytes2(norm);
     }
     if (bytes.length > 16384) throw new Error("Message exceeds wire limit");
     let offset = 0;
@@ -4042,18 +4135,19 @@ var neuraiDepinMsg = (() => {
       messageTypeByte,
       encryptedPayload: payloadRes.data
     };
-    const hashBytes = await computeDepinMessageHashBytes(fields);
+    deserializeEciesMessage(payloadRes.data, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+    const hashBytes = await computeDepinMessageHashBytes(fields, options);
     return {
       token: fields.token,
       senderAddress: fields.senderAddress,
       timestamp: fields.timestamp,
       messageType: messageTypeByte === 1 ? "private" : "group",
       messageTypeByte,
-      encryptedPayloadHex: bytesToHex(payloadRes.data),
-      signatureHex: bytesToHex(sigRes.data),
+      encryptedPayloadHex: bytesToHex2(payloadRes.data),
+      signatureHex: bytesToHex2(sigRes.data),
       isPreAuthenticated: isPreAuthenticatedSentinel(sigRes.data),
-      hash: bytesToHex(hashBytes.slice().reverse()),
-      hashBytes: bytesToHex(hashBytes),
+      hash: bytesToHex2(hashBytes.slice().reverse()),
+      hashBytes: bytesToHex2(hashBytes),
       size: bytes.length
     };
   }
@@ -4091,8 +4185,8 @@ var neuraiDepinMsg = (() => {
       timestamp,
       messageTypeStr: messageType.str,
       messageTypeByte: messageType.byte,
-      encryptedPayload: hexToBytes(normPayload),
-      signature: hexToBytes(normSig),
+      encryptedPayload: hexToBytes2(normPayload),
+      signature: hexToBytes2(normSig),
       claimedHash: normClaimedHash
     };
   }
@@ -4113,8 +4207,8 @@ var neuraiDepinMsg = (() => {
         reason: e.message
       };
     }
-    const hashBytes = await computeDepinMessageHashBytes(norm);
-    const hash = bytesToHex(hashBytes.slice().reverse());
+    const hashBytes = await computeDepinMessageHashBytes(norm, options);
+    const hash = bytesToHex2(hashBytes.slice().reverse());
     const result = { signatureValid: false, authentication: "invalid", hash, senderPubKey: null, reason: null };
     if (norm.claimedHash && norm.claimedHash !== hash) {
       result.reason = "hash field does not match computed message hash";
@@ -4138,7 +4232,11 @@ var neuraiDepinMsg = (() => {
       result.reason = "signature is not valid DER";
       return result;
     }
-    let suppliedKey = senderPubKey;
+    if ("sender_pubkey_hex" in message && (typeof message.sender_pubkey_hex !== "string" || !message.sender_pubkey_hex)) {
+      result.reason = "invalid sender_pubkey_hex";
+      return result;
+    }
+    let suppliedKey = message.sender_pubkey_hex ?? senderPubKey;
     if (!suppliedKey && typeof resolveSenderPubKey === "function") {
       suppliedKey = await resolveSenderPubKey(norm.senderAddress);
     }
@@ -4157,7 +4255,7 @@ var neuraiDepinMsg = (() => {
       if (secp256k1.verify(sig, hashBytes, parsed.bytes, { lowS: false })) {
         result.signatureValid = true;
         result.authentication = "signature";
-        result.senderPubKey = bytesToHex(parsed.bytes);
+        result.senderPubKey = bytesToHex2(parsed.bytes);
         return result;
       }
       result.reason = "signature verification failed for supplied sender public key";
@@ -4175,443 +4273,13 @@ var neuraiDepinMsg = (() => {
         if (await pubKeyMatchesAddress(candidate, norm.senderAddress, network)) {
           result.signatureValid = true;
           result.authentication = "signature";
-          result.senderPubKey = bytesToHex(candidate);
+          result.senderPubKey = bytesToHex2(candidate);
           return result;
         }
       }
     }
     result.reason = "no recovered public key matches the sender address";
     return result;
-  }
-
-  // src/receive.js
-  var DEFAULT_LIMITS = {
-    maxMessages: DEPIN_RECEIVE_MAX_LIMIT,
-    maxPayloadBytes: 82 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS
-  };
-  async function decryptDepinReceiveEncryptedPayload(encryptedPayloadHex, recipientPrivateKey) {
-    const normalized = normalizeHex(encryptedPayloadHex);
-    if (!normalized) throw new Error("Invalid encryptedPayloadHex");
-    const msg = deserializeEciesMessage(hexToBytes(normalized));
-    const privKeyBytes = await normalizePrivateKeyTo32Bytes(recipientPrivateKey);
-    const plaintextBytes = await eciesDecrypt(msg, privKeyBytes);
-    if (plaintextBytes === null) return null;
-    return new TextDecoder().decode(plaintextBytes);
-  }
-  async function decryptDepinReceivedMessage(message, privateKey) {
-    const norm = normalizeReceivedMessage(message);
-    const privKeyBytes = await normalizePrivateKeyTo32Bytes(privateKey);
-    const ecies = deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
-    const plaintextBytes = await eciesDecrypt(ecies, privKeyBytes);
-    return {
-      plaintext: plaintextBytes === null ? null : new TextDecoder().decode(plaintextBytes)
-    };
-  }
-  async function validateAndDecryptDepinMessage(message, options = {}) {
-    const {
-      network,
-      privateKey = null,
-      openPayload = null,
-      requestedToken = null,
-      limits = {},
-      senderPubKey = null,
-      resolveSenderPubKey = null
-    } = options;
-    const effLimits = { ...DEFAULT_LIMITS, ...limits };
-    const result = {
-      ok: false,
-      reason: null,
-      hash: null,
-      message: null,
-      signatureValid: false,
-      authentication: "invalid",
-      senderPubKey: null,
-      plaintext: null
-    };
-    let norm;
-    try {
-      norm = normalizeReceivedMessage(message);
-    } catch (e) {
-      result.reason = e.message;
-      return result;
-    }
-    result.message = {
-      token: norm.token,
-      sender: norm.senderAddress,
-      timestamp: norm.timestamp,
-      messageType: norm.messageTypeStr
-    };
-    if (norm.encryptedPayload.length === 0) {
-      result.reason = "empty encrypted payload";
-      return result;
-    }
-    if (norm.encryptedPayload.length > effLimits.maxPayloadBytes) {
-      result.reason = "encrypted payload exceeds limit of " + effLimits.maxPayloadBytes + " bytes";
-      return result;
-    }
-    if (requestedToken !== null && !isDepinTokenInScope(norm.token, requestedToken)) {
-      result.reason = "message token '" + norm.token + "' is outside requested scope '" + requestedToken + "'";
-      return result;
-    }
-    const verification = await verifyDepinReceivedMessage(message, {
-      network,
-      senderPubKey,
-      resolveSenderPubKey
-    });
-    result.hash = verification.hash;
-    result.signatureValid = verification.signatureValid;
-    result.authentication = verification.authentication;
-    result.senderPubKey = verification.senderPubKey;
-    if (verification.authentication === "gateway-preauthenticated") {
-      result.authentication = "invalid";
-      result.reason = "protocol-1-preauthenticated";
-      return result;
-    }
-    if (!verification.signatureValid) {
-      result.reason = verification.reason || "signature verification failed";
-      return result;
-    }
-    result.ok = true;
-    if (privateKey !== null) {
-      try {
-        const ecies = deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
-        const privKeyBytes = await normalizePrivateKeyTo32Bytes(privateKey);
-        const plaintextBytes = await eciesDecrypt(ecies, privKeyBytes);
-        if (plaintextBytes !== null) {
-          result.plaintext = new TextDecoder().decode(plaintextBytes);
-        }
-      } catch (e) {
-        result.ok = false;
-        result.reason = "encrypted payload is malformed: " + e.message;
-        return result;
-      }
-    } else if (openPayload !== null) {
-      if (typeof openPayload !== "function") {
-        throw new Error("options.openPayload must be a function");
-      }
-      try {
-        deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
-      } catch (e) {
-        result.ok = false;
-        result.reason = "encrypted payload is malformed: " + e.message;
-        return result;
-      }
-      try {
-        const out = await openPayload(norm.encryptedPayload);
-        if (out !== null && out !== void 0) {
-          result.plaintext = typeof out === "string" ? out : new TextDecoder().decode(out);
-        }
-      } catch {
-      }
-    }
-    return result;
-  }
-  async function decodeDepinReceiveResponse(rpcResult, options = {}) {
-    const { privateKey = null, limits = {} } = options;
-    const effLimits = { ...DEFAULT_LIMITS, ...limits };
-    let wasEncrypted = false;
-    let payload = rpcResult;
-    if (payload && typeof payload === "object" && !Array.isArray(payload) && typeof payload.encrypted === "string") {
-      if (!privateKey) {
-        throw new Error("privateKey is required to unwrap an { encrypted } response");
-      }
-      const plaintext = await decryptDepinReceiveEncryptedPayload(payload.encrypted, privateKey);
-      if (plaintext === null) {
-        throw new Error("Could not decrypt { encrypted } response with the provided key");
-      }
-      try {
-        payload = JSON.parse(plaintext);
-      } catch {
-        throw new Error("Decrypted response wrapper is not valid JSON");
-      }
-      wasEncrypted = true;
-    }
-    let rawMessages;
-    let hasMore = null;
-    if (Array.isArray(payload)) {
-      rawMessages = payload;
-    } else if (payload && typeof payload === "object" && Array.isArray(payload.messages)) {
-      rawMessages = payload.messages;
-      if (typeof payload.has_more === "boolean") hasMore = payload.has_more;
-      else if (typeof payload.hasMore === "boolean") hasMore = payload.hasMore;
-      else throw new Error("Paginated response missing has_more");
-    } else {
-      throw new Error("Unrecognized depinreceivemsg result shape");
-    }
-    if (rawMessages.length > effLimits.maxMessages) {
-      throw new Error("Response has " + rawMessages.length + " messages, above the limit of " + effLimits.maxMessages);
-    }
-    const seenHashes = /* @__PURE__ */ new Set();
-    const messages = [];
-    for (const raw of rawMessages) {
-      const entry = await validateAndDecryptDepinMessage(raw, options);
-      if (entry.ok && entry.hash) {
-        if (seenHashes.has(entry.hash)) {
-          entry.ok = false;
-          entry.reason = "duplicate message hash in response";
-          entry.plaintext = null;
-        } else {
-          seenHashes.add(entry.hash);
-        }
-      }
-      messages.push(entry);
-    }
-    let nextChallenge = null;
-    let nextExpiresIn = null;
-    if (payload && typeof payload === "object" && !Array.isArray(payload)) {
-      if (typeof payload.next_challenge === "string" && /^[0-9a-f]{64}$/.test(payload.next_challenge)) {
-        nextChallenge = payload.next_challenge;
-        if (typeof payload.next_expires_in === "number") {
-          nextExpiresIn = payload.next_expires_in;
-        }
-      }
-    }
-    return { messages, hasMore, wasEncrypted, nextChallenge, nextExpiresIn };
-  }
-  async function wrapMessageForServer(messageHex, serverPubKeyHex, senderAddress) {
-    if (!messageHex || !serverPubKeyHex || !senderAddress) {
-      throw new Error("messageHex, serverPubKeyHex, and senderAddress are required");
-    }
-    const normalizedMsg = normalizeHex(messageHex);
-    if (!normalizedMsg) throw new Error("Invalid messageHex");
-    let serverPubKey;
-    try {
-      serverPubKey = parsePublicKey(serverPubKeyHex).bytes;
-    } catch (e) {
-      throw new Error("Invalid serverPubKeyHex: " + e.message);
-    }
-    const messageBytes = new TextEncoder().encode(normalizedMsg);
-    const eciesMsg = await eciesEncrypt(messageBytes, [serverPubKey]);
-    return {
-      sender: senderAddress,
-      encrypted: bytesToHex(serializeEciesMessage(eciesMsg))
-    };
-  }
-  async function unwrapMessageFromServer(encryptedHex, recipientPrivateKeyWifOrHex, options = {}) {
-    if (!encryptedHex || !recipientPrivateKeyWifOrHex) {
-      throw new Error("encryptedHex and recipientPrivateKey are required");
-    }
-    let privKeyHex = recipientPrivateKeyWifOrHex;
-    if (isWIF(privKeyHex)) {
-      privKeyHex = await wifToHex(privKeyHex);
-    }
-    const decrypted = await decryptDepinReceiveEncryptedPayload(encryptedHex, privKeyHex);
-    if (decrypted === null || !options.parseJson) return decrypted;
-    try {
-      return JSON.parse(decrypted);
-    } catch {
-      throw new Error("Decrypted server response is not valid JSON");
-    }
-  }
-
-  // src/errors.js
-  var DepinError = class extends Error {
-    constructor(message, code, cause) {
-      super(message);
-      this.name = new.target.name;
-      this.code = code;
-      if (cause !== void 0) this.cause = cause;
-    }
-  };
-  var DepinProtocolError = class extends DepinError {
-    constructor(message, cause) {
-      super(message, "DEPIN_PROTOCOL", cause);
-    }
-  };
-  var DepinReplyAuthenticationError = class extends DepinError {
-    constructor(message, cause) {
-      super(message, "DEPIN_REPLY_AUTH", cause);
-    }
-  };
-  var DepinReplyDecryptionError = class extends DepinError {
-    constructor(message, cause) {
-      super(message, "DEPIN_REPLY_DECRYPT", cause);
-    }
-  };
-  var PoolPinMismatchError = class extends DepinError {
-    constructor(message, cause) {
-      super(message, "DEPIN_PIN_MISMATCH", cause);
-    }
-  };
-  var DepinCapabilityError = class extends DepinError {
-    constructor(message, cause) {
-      super(message, "DEPIN_CAPABILITY", cause);
-    }
-  };
-  var DepinRpcError = class extends Error {
-    constructor(error, context) {
-      super(error.message || "DePIN RPC failed");
-      this.name = "DepinRpcError";
-      this.code = error.code;
-      this.data = error.data ?? {};
-      this.depinError = this.data.depin_error ?? null;
-      this.context = context;
-    }
-  };
-
-  // src/signmessage.js
-  var NEURAI_MESSAGE_MAGIC = "Neurai Signed Message:\n";
-  var WIF_PREFIX = { mainnet: 128, test: 239 };
-  var B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  var B64_LOOKUP = (() => {
-    const table = new Int16Array(128).fill(-1);
-    for (let i = 0; i < B64_ALPHABET.length; i++) table[B64_ALPHABET.charCodeAt(i)] = i;
-    return table;
-  })();
-  function base64Encode(bytes) {
-    if (!(bytes instanceof Uint8Array)) {
-      throw new DepinProtocolError("base64Encode expects Uint8Array");
-    }
-    let out = "";
-    for (let i = 0; i < bytes.length; i += 3) {
-      const b0 = bytes[i];
-      const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
-      const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
-      out += B64_ALPHABET[b0 >> 2];
-      out += B64_ALPHABET[(b0 & 3) << 4 | b1 >> 4];
-      out += i + 1 < bytes.length ? B64_ALPHABET[(b1 & 15) << 2 | b2 >> 6] : "=";
-      out += i + 2 < bytes.length ? B64_ALPHABET[b2 & 63] : "=";
-    }
-    return out;
-  }
-  function base64Decode(str) {
-    if (typeof str !== "string" || str.length === 0 || str.length % 4 !== 0) {
-      throw new DepinProtocolError("Invalid Base64: length must be a positive multiple of 4");
-    }
-    let padding = 0;
-    if (str.endsWith("==")) padding = 2;
-    else if (str.endsWith("=")) padding = 1;
-    const body = str.slice(0, str.length - padding);
-    if (body.includes("=")) {
-      throw new DepinProtocolError("Invalid Base64: padding inside the data");
-    }
-    const out = new Uint8Array(str.length / 4 * 3 - padding);
-    let outPos = 0;
-    let buffer = 0;
-    let bits = 0;
-    for (let i = 0; i < body.length; i++) {
-      const code = body.charCodeAt(i);
-      const value = code < 128 ? B64_LOOKUP[code] : -1;
-      if (value < 0) {
-        throw new DepinProtocolError("Invalid Base64 character at position " + i);
-      }
-      buffer = buffer << 6 | value;
-      bits += 6;
-      if (bits >= 8) {
-        bits -= 8;
-        out[outPos++] = buffer >> bits & 255;
-      }
-    }
-    if (padding > 0 && (buffer & (1 << bits) - 1) !== 0) {
-      throw new DepinProtocolError("Invalid Base64: non-canonical trailing bits");
-    }
-    return out;
-  }
-  function decodeWIF(wif) {
-    if (typeof wif !== "string" || wif.length < 50) {
-      throw new DepinProtocolError("Invalid WIF: not a WIF string");
-    }
-    const decoded = base58Decode(wif);
-    if (decoded.length < 37) throw new DepinProtocolError("Invalid WIF: too short");
-    const payload = decoded.slice(0, -4);
-    const checksum = decoded.slice(-4);
-    const hash = sha2562(sha2562(payload));
-    for (let i = 0; i < 4; i++) {
-      if (checksum[i] !== hash[i]) {
-        throw new DepinProtocolError("Invalid WIF: checksum mismatch");
-      }
-    }
-    const version = payload[0];
-    let network = null;
-    if (version === WIF_PREFIX.mainnet) network = "mainnet";
-    else if (version === WIF_PREFIX.test) network = "test";
-    else throw new DepinProtocolError("Invalid WIF: unknown version byte " + version);
-    let compressed;
-    if (payload.length === 34 && payload[33] === 1) compressed = true;
-    else if (payload.length === 33) compressed = false;
-    else throw new DepinProtocolError("Invalid WIF: unexpected payload length " + payload.length);
-    return { privateKey: payload.slice(1, 33), compressed, network };
-  }
-  function normalizeSigningKey(privateKeyOrWif) {
-    if (typeof privateKeyOrWif !== "string" || privateKeyOrWif.length === 0) {
-      throw new DepinProtocolError("Private key is required (compressed WIF or 64-hex)");
-    }
-    const asHex = normalizeHex(privateKeyOrWif);
-    if (asHex && asHex.length === 64) {
-      return { privateKey: hexToBytes(asHex), network: null, compressed: true };
-    }
-    const decoded = decodeWIF(privateKeyOrWif);
-    return { privateKey: decoded.privateKey, network: decoded.network, compressed: decoded.compressed };
-  }
-  function neuraiSignedMessageHash(message, address) {
-    if (typeof message !== "string") {
-      throw new DepinProtocolError("Message to hash must be a string");
-    }
-    const data = concatBytes(serializeString(NEURAI_MESSAGE_MAGIC), serializeString(message));
-    const original = sha2562(sha2562(data));
-    if (address && /^(nq|tnq)1/.test(address)) {
-      const { payload } = decodeStrictEcdsaAddress(address);
-      return sha2562(
-        sha2562(concatBytes(serializeString("Neurai Strict AuthScript Message"), new Uint8Array([3]), payload, original))
-      );
-    }
-    return original;
-  }
-  function signRecoverableMessage(message, privateKeyOrCompressedWif, options = {}) {
-    const { privateKey, compressed } = normalizeSigningKey(privateKeyOrCompressedWif);
-    const hash = neuraiSignedMessageHash(message, options.address);
-    const signature = secp256k1.sign(hash, privateKey);
-    if (typeof signature.recovery !== "number") {
-      throw new DepinProtocolError("Signature recovery id unavailable");
-    }
-    const compact = signature.toCompactRawBytes();
-    const header = 27 + signature.recovery + (options.compressed ?? compressed ? 4 : 0);
-    const out = new Uint8Array(65);
-    out[0] = header;
-    out.set(compact, 1);
-    return base64Encode(out);
-  }
-  function decodeRecoverableSignature(signatureBase64) {
-    const bytes = base64Decode(signatureBase64);
-    if (bytes.length !== 65) {
-      throw new DepinProtocolError("Recoverable signature must be 65 bytes; got " + bytes.length);
-    }
-    const header = bytes[0];
-    if (header < 27 || header > 34) {
-      throw new DepinProtocolError("Invalid recoverable signature header: " + header);
-    }
-    return {
-      recovery: header - 27 & 3,
-      compressed: header >= 31,
-      compact: bytes.slice(1)
-    };
-  }
-  function recoverPublicKeyFromMessage(message, signatureBase64, address) {
-    const { recovery, compressed, compact } = decodeRecoverableSignature(signatureBase64);
-    if (address && /^(nq|tnq)1/.test(address) && !compressed)
-      throw new DepinProtocolError("Strict ECDSA signatures require a compressed key");
-    const hash = neuraiSignedMessageHash(message, address);
-    let point;
-    try {
-      const sig = secp256k1.Signature.fromCompact(compact).addRecoveryBit(recovery);
-      point = sig.recoverPublicKey(hash);
-    } catch (e) {
-      throw new DepinProtocolError("Public key recovery failed: " + (e && e.message ? e.message : e), e);
-    }
-    return bytesToHex(point.toRawBytes(compressed));
-  }
-  function verifyRecoverableMessage(message, signatureBase64, expectedPublicKey, address) {
-    const expected = parsePublicKey(expectedPublicKey);
-    let recoveredHex;
-    try {
-      recoveredHex = recoverPublicKeyFromMessage(message, signatureBase64, address);
-    } catch (e) {
-      if (e instanceof DepinProtocolError && /recovery failed/i.test(e.message)) {
-        return false;
-      }
-      throw e;
-    }
-    return parsePublicKey(recoveredHex).pointId === expected.pointId;
   }
 
   // node_modules/lossless-json/lib/esm/utils.js
@@ -5162,9 +4830,404 @@ var neuraiDepinMsg = (() => {
       } else if (ch === "," && stack[stack.length - 1]?.keys) stack[stack.length - 1].expectKey = true;
     }
   }
+  function parseDepinJson(text2) {
+    assertNoDuplicateJsonKeys(text2);
+    return parse(text2, null, (token) => /^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token)) ? BigInt(token) : Number(token));
+  }
+
+  // src/receive.js
+  var DEFAULT_LIMITS = {
+    maxMessages: DEPIN_RECEIVE_MAX_LIMIT,
+    maxPayloadBytes: 114 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS
+  };
+  async function decryptDepinReceiveEncryptedPayload(encryptedPayloadHex, recipientPrivateKey, context) {
+    const normalized = normalizeHex(encryptedPayloadHex);
+    if (!normalized) throw new Error("Invalid encryptedPayloadHex");
+    const msg = deserializeEciesMessage(hexToBytes2(normalized));
+    const privKeyBytes = await normalizePrivateKeyTo32Bytes(recipientPrivateKey);
+    const plaintextBytes = await eciesDecrypt(msg, privKeyBytes, context);
+    if (plaintextBytes === null) return null;
+    return new TextDecoder().decode(plaintextBytes);
+  }
+  async function decryptDepinReceivedMessage(message, privateKey, options) {
+    const norm = normalizeReceivedMessage(message);
+    const privKeyBytes = await normalizePrivateKeyTo32Bytes(privateKey);
+    const ecies = deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+    const plaintextBytes = await eciesDecrypt(ecies, privKeyBytes, messageContext(norm, expectedDepinNetwork(options.network, options.expectedNetworkHash)));
+    return {
+      plaintext: plaintextBytes === null ? null : new TextDecoder().decode(plaintextBytes)
+    };
+  }
+  async function validateAndDecryptDepinMessage(message, options = {}) {
+    const {
+      network,
+      privateKey = null,
+      openPayload = null,
+      requestedToken = null,
+      limits = {},
+      senderPubKey = null,
+      resolveSenderPubKey = null
+    } = options;
+    const effLimits = { ...DEFAULT_LIMITS, ...limits };
+    const result = {
+      ok: false,
+      reason: null,
+      hash: null,
+      message: null,
+      signatureValid: false,
+      authentication: "invalid",
+      senderPubKey: null,
+      plaintext: null
+    };
+    let norm;
+    try {
+      norm = normalizeReceivedMessage(message);
+    } catch (e) {
+      result.reason = e.message;
+      return result;
+    }
+    result.message = {
+      token: norm.token,
+      sender: norm.senderAddress,
+      timestamp: norm.timestamp,
+      messageType: norm.messageTypeStr
+    };
+    if (norm.encryptedPayload.length === 0) {
+      result.reason = "empty encrypted payload";
+      return result;
+    }
+    if (norm.encryptedPayload.length > effLimits.maxPayloadBytes) {
+      result.reason = "encrypted payload exceeds limit of " + effLimits.maxPayloadBytes + " bytes";
+      return result;
+    }
+    if (requestedToken !== null && !matchesDepinSection(norm.token, requestedToken)) {
+      result.reason = "message token '" + norm.token + "' is outside requested scope '" + requestedToken + "'";
+      return result;
+    }
+    try {
+      deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+    } catch (error) {
+      result.reason = error.message;
+      return result;
+    }
+    const verification = await verifyDepinReceivedMessage(message, {
+      expectedNetworkHash: options.expectedNetworkHash,
+      network,
+      senderPubKey,
+      resolveSenderPubKey
+    });
+    result.hash = verification.hash;
+    result.signatureValid = verification.signatureValid;
+    result.authentication = verification.authentication;
+    result.senderPubKey = verification.senderPubKey;
+    if (verification.authentication === "gateway-preauthenticated") {
+      result.authentication = "invalid";
+      result.reason = "protocol-1-preauthenticated";
+      return result;
+    }
+    if (!verification.signatureValid) {
+      result.reason = verification.reason || "signature verification failed";
+      return result;
+    }
+    result.ok = true;
+    if (privateKey !== null || openPayload !== null) {
+      if (privateKey === null && typeof openPayload !== "function") {
+        throw new Error("options.openPayload must be a function");
+      }
+      let envelope;
+      try {
+        envelope = deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+      } catch (e) {
+        result.ok = false;
+        result.reason = "encrypted payload is malformed: " + e.message;
+        return result;
+      }
+      let ctx, key;
+      try {
+        ctx = messageContext(norm, expectedDepinNetwork(network, options.expectedNetworkHash));
+        key = privateKey === null ? null : await normalizePrivateKeyTo32Bytes(privateKey);
+      } catch (e) {
+        result.ok = false;
+        result.reason = "Invalid decryption parameters: " + e.message;
+        return result;
+      }
+      try {
+        const out = key === null ? await openPayload(norm.encryptedPayload, ctx) : await eciesDecrypt(envelope, key, ctx);
+        if (out !== null && out !== void 0) {
+          result.plaintext = typeof out === "string" ? out : new TextDecoder().decode(out);
+        }
+      } catch {
+        result.ok = false;
+        result.reason = "Envelope authentication failed";
+      }
+    }
+    return result;
+  }
+  async function decodeDepinReceiveResponse(rpcResult, options = {}) {
+    const { privateKey = null, limits = {} } = options;
+    const effLimits = { ...DEFAULT_LIMITS, ...limits };
+    let wasEncrypted = false;
+    let payload = rpcResult;
+    if (payload && typeof payload === "object" && !Array.isArray(payload) && typeof payload.encrypted === "string") {
+      if (!privateKey) {
+        throw new Error("privateKey is required to unwrap an { encrypted } response");
+      }
+      const plaintext = await decryptDepinReceiveEncryptedPayload(payload.encrypted, privateKey, transportContext("reply", expectedDepinNetwork(options.network, options.expectedNetworkHash)));
+      if (plaintext === null) {
+        throw new Error("Could not decrypt { encrypted } response with the provided key");
+      }
+      try {
+        payload = parseDepinJson(plaintext);
+      } catch {
+        throw new Error("Decrypted response wrapper is not valid JSON");
+      }
+      wasEncrypted = true;
+    }
+    let rawMessages;
+    let hasMore = null;
+    if (Array.isArray(payload)) {
+      rawMessages = payload;
+    } else if (payload && typeof payload === "object" && Array.isArray(payload.messages)) {
+      rawMessages = payload.messages;
+      if (typeof payload.has_more === "boolean") hasMore = payload.has_more;
+      else if (typeof payload.hasMore === "boolean") hasMore = payload.hasMore;
+      else throw new Error("Paginated response missing has_more");
+    } else {
+      throw new Error("Unrecognized depinreceivemsg result shape");
+    }
+    if (rawMessages.length > effLimits.maxMessages) {
+      throw new Error("Response has " + rawMessages.length + " messages, above the limit of " + effLimits.maxMessages);
+    }
+    const seenHashes = /* @__PURE__ */ new Set();
+    const messages = [];
+    for (const raw of rawMessages) {
+      const entry = await validateAndDecryptDepinMessage(raw, options);
+      if (entry.ok && entry.hash) {
+        if (seenHashes.has(entry.hash)) {
+          entry.ok = false;
+          entry.reason = "duplicate message hash in response";
+          entry.plaintext = null;
+        } else {
+          seenHashes.add(entry.hash);
+        }
+      }
+      messages.push(entry);
+    }
+    let nextChallenge = null;
+    let nextExpiresIn = null;
+    if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+      if (typeof payload.next_challenge === "string" && /^[0-9a-f]{64}$/.test(payload.next_challenge)) {
+        nextChallenge = payload.next_challenge;
+        if (typeof payload.next_expires_in === "number") {
+          nextExpiresIn = payload.next_expires_in;
+        }
+      }
+    }
+    return { messages, hasMore, wasEncrypted, nextChallenge, nextExpiresIn };
+  }
+  async function wrapMessageForServer(messageHex, serverPubKeyHex, senderAddress, genesis) {
+    if (!messageHex || !serverPubKeyHex || !senderAddress) {
+      throw new Error("messageHex, serverPubKeyHex, and senderAddress are required");
+    }
+    const normalizedMsg = normalizeHex(messageHex);
+    if (!normalizedMsg) throw new Error("Invalid messageHex");
+    let serverPubKey;
+    try {
+      serverPubKey = parsePublicKey(serverPubKeyHex).bytes;
+    } catch (e) {
+      throw new Error("Invalid serverPubKeyHex: " + e.message);
+    }
+    const messageBytes = new TextEncoder().encode(normalizedMsg);
+    const eciesMsg = await eciesEncrypt(messageBytes, [serverPubKey], transportContext("submit", genesis));
+    return {
+      sender: senderAddress,
+      encrypted: bytesToHex2(serializeEciesMessage(eciesMsg))
+    };
+  }
+  async function unwrapMessageFromServer(encryptedHex, recipientPrivateKeyWifOrHex, options = {}) {
+    if (!encryptedHex || !recipientPrivateKeyWifOrHex) {
+      throw new Error("encryptedHex and recipientPrivateKey are required");
+    }
+    let privKeyHex = recipientPrivateKeyWifOrHex;
+    if (isWIF(privKeyHex)) {
+      privKeyHex = await wifToHex(privKeyHex);
+    }
+    const decrypted = await decryptDepinReceiveEncryptedPayload(encryptedHex, privKeyHex, transportContext("reply", expectedDepinNetwork(options.network, options.expectedNetworkHash)));
+    if (decrypted === null || !options.parseJson) return decrypted;
+    try {
+      return parseDepinJson(decrypted);
+    } catch {
+      throw new Error("Decrypted server response is not valid JSON");
+    }
+  }
+
+  // src/signmessage.js
+  var NEURAI_MESSAGE_MAGIC = "Neurai Signed Message:\n";
+  var WIF_PREFIX = { mainnet: 128, test: 239 };
+  var B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  var B64_LOOKUP = (() => {
+    const table = new Int16Array(128).fill(-1);
+    for (let i = 0; i < B64_ALPHABET.length; i++) table[B64_ALPHABET.charCodeAt(i)] = i;
+    return table;
+  })();
+  function base64Encode(bytes) {
+    if (!(bytes instanceof Uint8Array)) {
+      throw new DepinProtocolError("base64Encode expects Uint8Array");
+    }
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+      const b0 = bytes[i];
+      const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+      const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+      out += B64_ALPHABET[b0 >> 2];
+      out += B64_ALPHABET[(b0 & 3) << 4 | b1 >> 4];
+      out += i + 1 < bytes.length ? B64_ALPHABET[(b1 & 15) << 2 | b2 >> 6] : "=";
+      out += i + 2 < bytes.length ? B64_ALPHABET[b2 & 63] : "=";
+    }
+    return out;
+  }
+  function base64Decode(str) {
+    if (typeof str !== "string" || str.length === 0 || str.length % 4 !== 0) {
+      throw new DepinProtocolError("Invalid Base64: length must be a positive multiple of 4");
+    }
+    let padding = 0;
+    if (str.endsWith("==")) padding = 2;
+    else if (str.endsWith("=")) padding = 1;
+    const body = str.slice(0, str.length - padding);
+    if (body.includes("=")) {
+      throw new DepinProtocolError("Invalid Base64: padding inside the data");
+    }
+    const out = new Uint8Array(str.length / 4 * 3 - padding);
+    let outPos = 0;
+    let buffer = 0;
+    let bits = 0;
+    for (let i = 0; i < body.length; i++) {
+      const code = body.charCodeAt(i);
+      const value = code < 128 ? B64_LOOKUP[code] : -1;
+      if (value < 0) {
+        throw new DepinProtocolError("Invalid Base64 character at position " + i);
+      }
+      buffer = buffer << 6 | value;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out[outPos++] = buffer >> bits & 255;
+      }
+    }
+    if (padding > 0 && (buffer & (1 << bits) - 1) !== 0) {
+      throw new DepinProtocolError("Invalid Base64: non-canonical trailing bits");
+    }
+    return out;
+  }
+  function decodeWIF(wif) {
+    if (typeof wif !== "string" || wif.length < 50) {
+      throw new DepinProtocolError("Invalid WIF: not a WIF string");
+    }
+    const decoded = base58Decode(wif);
+    if (decoded.length < 37) throw new DepinProtocolError("Invalid WIF: too short");
+    const payload = decoded.slice(0, -4);
+    const checksum = decoded.slice(-4);
+    const hash = sha2562(sha2562(payload));
+    for (let i = 0; i < 4; i++) {
+      if (checksum[i] !== hash[i]) {
+        throw new DepinProtocolError("Invalid WIF: checksum mismatch");
+      }
+    }
+    const version = payload[0];
+    let network = null;
+    if (version === WIF_PREFIX.mainnet) network = "mainnet";
+    else if (version === WIF_PREFIX.test) network = "test";
+    else throw new DepinProtocolError("Invalid WIF: unknown version byte " + version);
+    let compressed;
+    if (payload.length === 34 && payload[33] === 1) compressed = true;
+    else if (payload.length === 33) compressed = false;
+    else throw new DepinProtocolError("Invalid WIF: unexpected payload length " + payload.length);
+    return { privateKey: payload.slice(1, 33), compressed, network };
+  }
+  function normalizeSigningKey(privateKeyOrWif) {
+    if (typeof privateKeyOrWif !== "string" || privateKeyOrWif.length === 0) {
+      throw new DepinProtocolError("Private key is required (compressed WIF or 64-hex)");
+    }
+    const asHex = normalizeHex(privateKeyOrWif);
+    if (asHex && asHex.length === 64) {
+      return { privateKey: hexToBytes2(asHex), network: null, compressed: true };
+    }
+    const decoded = decodeWIF(privateKeyOrWif);
+    return { privateKey: decoded.privateKey, network: decoded.network, compressed: decoded.compressed };
+  }
+  function neuraiSignedMessageHash(message, address) {
+    if (typeof message !== "string") {
+      throw new DepinProtocolError("Message to hash must be a string");
+    }
+    const data = concatBytes2(serializeString(NEURAI_MESSAGE_MAGIC), serializeString(message));
+    const original = sha2562(sha2562(data));
+    if (address && /^(nq|tnq)1/.test(address)) {
+      const { payload } = decodeStrictEcdsaAddress(address);
+      return sha2562(
+        sha2562(concatBytes2(serializeString("Neurai Strict AuthScript Message"), new Uint8Array([3]), payload, original))
+      );
+    }
+    return original;
+  }
+  function signRecoverableMessage(message, privateKeyOrCompressedWif, options = {}) {
+    const { privateKey, compressed } = normalizeSigningKey(privateKeyOrCompressedWif);
+    const hash = neuraiSignedMessageHash(message, options.address);
+    const signature = secp256k1.sign(hash, privateKey);
+    if (typeof signature.recovery !== "number") {
+      throw new DepinProtocolError("Signature recovery id unavailable");
+    }
+    const compact = signature.toCompactRawBytes();
+    const header = 27 + signature.recovery + (options.compressed ?? compressed ? 4 : 0);
+    const out = new Uint8Array(65);
+    out[0] = header;
+    out.set(compact, 1);
+    return base64Encode(out);
+  }
+  function decodeRecoverableSignature(signatureBase64) {
+    const bytes = base64Decode(signatureBase64);
+    if (bytes.length !== 65) {
+      throw new DepinProtocolError("Recoverable signature must be 65 bytes; got " + bytes.length);
+    }
+    const header = bytes[0];
+    if (header < 27 || header > 34) {
+      throw new DepinProtocolError("Invalid recoverable signature header: " + header);
+    }
+    return {
+      recovery: header - 27 & 3,
+      compressed: header >= 31,
+      compact: bytes.slice(1)
+    };
+  }
+  function recoverPublicKeyFromMessage(message, signatureBase64, address) {
+    const { recovery, compressed, compact } = decodeRecoverableSignature(signatureBase64);
+    if (address && /^(nq|tnq)1/.test(address) && !compressed)
+      throw new DepinProtocolError("Strict ECDSA signatures require a compressed key");
+    const hash = neuraiSignedMessageHash(message, address);
+    let point;
+    try {
+      const sig = secp256k1.Signature.fromCompact(compact).addRecoveryBit(recovery);
+      point = sig.recoverPublicKey(hash);
+    } catch (e) {
+      throw new DepinProtocolError("Public key recovery failed: " + (e && e.message ? e.message : e), e);
+    }
+    return bytesToHex2(point.toRawBytes(compressed));
+  }
+  function verifyRecoverableMessage(message, signatureBase64, expectedPublicKey, address) {
+    const expected = parsePublicKey(expectedPublicKey);
+    let recoveredHex;
+    try {
+      recoveredHex = recoverPublicKeyFromMessage(message, signatureBase64, address);
+    } catch (e) {
+      if (e instanceof DepinProtocolError && /recovery failed/i.test(e.message)) {
+        return false;
+      }
+      throw e;
+    }
+    return parsePublicKey(recoveredHex).pointId === expected.pointId;
+  }
 
   // src/rpc-codec.js
-  var DEPIN_RPC_PROTOCOL = 5;
+  var DEPIN_RPC_PROTOCOL = 6;
   var ZERO = "00".repeat(32);
   var MAX_I64 = (1n << 63n) - 1n;
   function fail(message) {
@@ -5200,20 +5263,20 @@ var neuraiDepinMsg = (() => {
     return out;
   }
   function blob(bytes) {
-    return concatBytes(number(bytes.length, 4), bytes);
+    return concatBytes2(number(bytes.length, 4), bytes);
   }
   function text(value) {
     return blob(new TextEncoder().encode(value));
   }
   function fixed(value) {
-    return hexToBytes(value);
+    return hexToBytes2(value);
   }
   function optionalInt(a, key, fallback, max = MAX_I64, min = 0n) {
     return integer(a[key] ?? fallback, min, max);
   }
   function depinRequestBytes(method, request) {
     const r = request;
-    if (r?.protocol !== 5) fail("RPC protocol 5 required; no legacy fallback");
+    if (r?.protocol !== 6) fail("RPC protocol 6 required; no legacy fallback");
     let network = ZERO, pool = "", root = "", instance = ZERO, revision = ZERO;
     let token = "", address = "", nonce = "", kind = 0, args = new Uint8Array();
     if (method === "depingetmsginfo") {
@@ -5271,7 +5334,7 @@ var neuraiDepinMsg = (() => {
         case "depinreceivemsg":
           keys(a, ["timestamp", "after_hash", "limit"]);
           kind = 2;
-          args = concatBytes(
+          args = concatBytes2(
             number(optionalInt(a, "timestamp", 0), 8),
             blob(fixed(hex(a.after_hash ?? "", 32, true))),
             number(optionalInt(a, "limit", 0, 1000n), 8)
@@ -5290,7 +5353,7 @@ var neuraiDepinMsg = (() => {
             stream = hex(c.stream_id, 32);
             after = integer(c.after_seq);
           }
-          args = concatBytes(
+          args = concatBytes2(
             number(c != null ? 1 : 0, 1),
             fixed(stream),
             number(after, 8),
@@ -5308,19 +5371,19 @@ var neuraiDepinMsg = (() => {
           if (mode === "hours" && a.hours == null) fail("hours required");
           const hours = mode === "hours" ? integer(a.hours, 0n, MAX_I64 / 3600n) : 0n;
           token ||= root;
-          args = concatBytes(number(mode === "hours" ? 2 : mode === "all" ? 1 : 0, 1), number(hours, 8));
+          args = concatBytes2(number(mode === "hours" ? 2 : mode === "all" ? 1 : 0, 1), number(hours, 8));
           break;
         }
         case "depinsubmitmsg":
           keys(a, ["encrypted"], ["encrypted"]);
           kind = 1;
-          if (token !== "" || typeof a.encrypted !== "string" || !/^(?:[0-9a-f]{2})+$/.test(a.encrypted) || a.encrypted.length > 65888)
+          if (token !== "" || typeof a.encrypted !== "string" || !/^(?:[0-9a-f]{2})+$/.test(a.encrypted) || a.encrypted.length > 2 * (114 + 32768 + 94))
             fail("Invalid submit envelope");
           args = blob(fixed(a.encrypted));
           break;
         case "depingetancestorrecipients":
           keys(a, ["max_results", "stop_at"]);
-          args = concatBytes(number(optionalInt(a, "max_results", 1e3, 10000n, 1n), 8), text(ascii(a.stop_at ?? root) || root));
+          args = concatBytes2(number(optionalInt(a, "max_results", 1e3, 10000n, 1n), 8), text(ascii(a.stop_at ?? root) || root));
           break;
         case "depinlistsections":
           keys(a, []);
@@ -5343,9 +5406,9 @@ var neuraiDepinMsg = (() => {
     }
     hex(r.request_id, 32);
     integer(r.timestamp_ms);
-    return concatBytes(
+    return concatBytes2(
       text("Neurai/DePIN/RPC/request"),
-      number(5, 2),
+      number(6, 2),
       text(method),
       number(kind, 1),
       fixed(network),
@@ -5362,10 +5425,10 @@ var neuraiDepinMsg = (() => {
     );
   }
   function depinRequestHash(method, request) {
-    return bytesToHex(sha2562(depinRequestBytes(method, request)));
+    return bytesToHex2(sha2562(depinRequestBytes(method, request)));
   }
   function buildDepinRpcRequestPreimage({ method, request }) {
-    return "DEPIN-RPC-REQUEST-v5|" + depinRequestHash(method, request);
+    return "DEPIN-RPC-REQUEST-v6|" + depinRequestHash(method, request);
   }
   function createDepinRpcRequest({
     method,
@@ -5378,9 +5441,9 @@ var neuraiDepinMsg = (() => {
     timestampMs,
     clock = Date.now
   }) {
-    const request = { protocol: 5, request_id: requestId ?? bytesToHex(randomBytes2(32)), timestamp_ms: timestampMs ?? clock() };
+    const request = { protocol: 6, request_id: requestId ?? bytesToHex2(randomBytes2(32)), timestamp_ms: timestampMs ?? clock() };
     if (method !== "depingetmsginfo") {
-      if (!context) fail("A verified RPC 5 context is required");
+      if (!context) fail("A verified RPC 6 context is required");
       Object.assign(request, {
         network: context.network,
         pool_pubkey: context.pool_pubkey,
@@ -5407,13 +5470,13 @@ var neuraiDepinMsg = (() => {
     hex(r.membership_blockhash, 32);
     hex(requestHash, 32);
     integer(r.membership_height, -1n, 2147483647n);
-    if (r.protocol !== 5 || r.body_kind !== 0 && r.body_kind !== 1) fail("Invalid RPC 5 response");
+    if (r.protocol !== 6 || r.body_kind !== 0 && r.body_kind !== 1) fail("Invalid RPC 6 response");
     const content = r.body_kind ? r.encrypted : r.body;
-    if (typeof content !== "string" || !/^(?:[0-9a-f]{2})+$/.test(content) || content.length > 2 * (82 + 4194304 + 94 * 50))
+    if (typeof content !== "string" || !/^(?:[0-9a-f]{2})+$/.test(content) || content.length > 2 * (114 + 4194304 + 94 * 50))
       fail("Invalid response body budget/hex");
-    const bytes = concatBytes(
+    const bytes = concatBytes2(
       text("Neurai/DePIN/RPC/response"),
-      number(5, 2),
+      number(6, 2),
       text(method),
       fixed(r.network),
       blob(fixed(r.pool_pubkey)),
@@ -5426,28 +5489,18 @@ var neuraiDepinMsg = (() => {
       number(r.body_kind, 1),
       blob(fixed(content))
     );
-    return "DEPIN-RPC-RESPONSE-v5|" + bytesToHex(sha2562(bytes));
+    return "DEPIN-RPC-RESPONSE-v6|" + bytesToHex2(sha2562(bytes));
   }
 
   // src/depin-reply.js
   var MAX_DECODED_JSON_BYTES = 4 * 1024 * 1024;
-  var MAX_REPLY_HEX_CHARS = 2 * (82 + MAX_DECODED_JSON_BYTES + 94 * 50);
+  var MAX_REPLY_HEX_CHARS = 2 * (114 + MAX_DECODED_JSON_BYTES + 94 * 50);
   var VERIFIED_REPLIES = /* @__PURE__ */ new WeakSet();
   function isVerifiedDepinReply(value) {
     return !!value && VERIFIED_REPLIES.has(value);
   }
-  var MAIN_GENESIS = "00000044d33c0c0ba019be5c0249730424a69cb4c222153322f68c6104484806";
-  var TEST_GENESIS = "000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d";
-  function expectedDepinNetwork(network, expectedNetworkHash) {
-    if (expectedNetworkHash !== void 0) {
-      if (!/^[0-9a-f]{64}$/.test(expectedNetworkHash)) throw new DepinProtocolError("Invalid expected genesis");
-      return expectedNetworkHash;
-    }
-    if (network === "regtest") throw new DepinProtocolError("regtest requires expectedNetworkHash");
-    return normalizeNetwork(network) === "mainnet" ? MAIN_GENESIS : TEST_GENESIS;
-  }
   function poolKeyFingerprint(pubKey) {
-    const hash = bytesToHex(sha2562(hexToBytes(parsePublicKey(pubKey).pointId)));
+    const hash = bytesToHex2(sha2562(hexToBytes2(parsePublicKey(pubKey).pointId)));
     return hash.slice(0, 16).replace(/(.{4})(?=.)/g, "$1 ");
   }
   function buildDepinReplyPreimage({ method, reply, request }) {
@@ -5471,11 +5524,11 @@ var neuraiDepinMsg = (() => {
       "poolsig"
     ];
     if (Object.keys(reply).length !== fields.length || fields.some((k) => !Object.prototype.hasOwnProperty.call(reply, k)))
-      throw new DepinProtocolError("Invalid RPC 5 reply fields");
+      throw new DepinProtocolError("Invalid RPC 6 reply fields");
     const requestHash = depinRequestHash(method, request);
     if (reply.request_hash !== requestHash) throw new DepinReplyAuthenticationError("Reply request hash mismatch");
     const expectedKey = parsePublicKey(poolPublicKey);
-    if (expectedKey.bytes.length !== 33 || reply.pool_pubkey !== bytesToHex(expectedKey.bytes))
+    if (expectedKey.bytes.length !== 33 || reply.pool_pubkey !== bytesToHex2(expectedKey.bytes))
       throw new PoolPinMismatchError("Reply poolPublicKey mismatch");
     const bootstrap = method === "depingetmsginfo";
     const bound = !bootstrap && ["depinchallenge", "depinreceivemsg", "depinreceiveseq", "depinclearmsg", "depinsubmitmsg"].includes(method) || method === "depinlistsections" && !!request.address;
@@ -5520,8 +5573,7 @@ var neuraiDepinMsg = (() => {
     if (bytes.length > MAX_DECODED_JSON_BYTES) throw new DepinProtocolError("Decoded JSON exceeds reply budget");
     try {
       const text2 = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      assertNoDuplicateJsonKeys(text2);
-      const value = parse(text2, null, (s) => /^-?\d+$/.test(s) && !Number.isSafeInteger(Number(s)) ? BigInt(s) : Number(s));
+      const value = parseDepinJson(text2);
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Reply JSON must be an object");
       return value;
     } catch (cause) {
@@ -5530,23 +5582,27 @@ var neuraiDepinMsg = (() => {
   }
   function decodePlainReply(verified) {
     if (!isVerifiedDepinReply(verified) || verified.kind !== "plain") throw new DepinProtocolError("A verified plain reply is required");
-    return parseJsonBytes(hexToBytes(verified.replyHex), verified.method);
+    return parseJsonBytes(hexToBytes2(verified.replyHex), verified.method);
   }
   async function openBoundReply(verified, opener) {
     if (!isVerifiedDepinReply(verified) || verified.kind !== "bound") throw new DepinProtocolError("A verified bound reply is required");
-    const message = deserializeEciesMessage(hexToBytes(verified.replyHex));
+    const message = deserializeEciesMessage(hexToBytes2(verified.replyHex));
     const recipient = await decodeDepinAddress(verified.address);
     if (message.recipientKeys.size !== 1 || !message.recipientKeys.has(recipient.recipientId))
       throw new DepinReplyDecryptionError("Reply recipient identity mismatch");
+    const context = transportContext("reply", verified.context.network);
     let bytes;
     try {
-      bytes = typeof opener === "function" ? await opener(verified.replyHex) : await eciesDecrypt(message, await normalizePrivateKeyTo32Bytes(opener), verified.address);
+      bytes = typeof opener === "function" ? await opener(verified.replyHex, context) : await eciesDecrypt(message, await normalizePrivateKeyTo32Bytes(opener), context, verified.address);
       if (typeof bytes === "string") bytes = new TextEncoder().encode(bytes);
       if (!(bytes instanceof Uint8Array)) throw new Error("Opener did not return plaintext bytes");
     } catch (cause) {
       throw new DepinReplyDecryptionError("Could not open authenticated reply", cause);
     }
     return parseJsonBytes(bytes, verified.method);
+  }
+  function supportsVersion(versions, required) {
+    return Array.isArray(versions) && versions.every(Number.isSafeInteger) && versions.includes(required);
   }
   async function decodeDepinPoolInfo({ reply, request, trust, serviceId, network, expectedNetworkHash }) {
     if (!trust || !["pinned", "key", "tofu"].includes(trust.mode) || typeof serviceId !== "string" || !serviceId)
@@ -5558,7 +5614,7 @@ var neuraiDepinMsg = (() => {
     const poolPublicKey = pin?.poolPublicKey ?? (trust.mode === "key" ? trust.poolPublicKey : reply.pool_pubkey);
     const verified = verifyDepinReply({ reply, method: "depingetmsginfo", request, poolPublicKey, expectedNetworkHash: expectedGenesis });
     const info = decodePlainReply(verified);
-    if (info.protocol !== 5 || !info.accepted_protocols?.includes(5) || info.token !== reply.pool_root || info.depinpoolpkey !== reply.pool_pubkey || info.network !== reply.network || info.instance_id !== reply.instance_id)
+    if (info?.protocol !== 6 || !supportsVersion(info.accepted_protocols, 6) || !supportsVersion(info.ecies_formats, 3) || info.token !== reply.pool_root || info.depinpoolpkey !== reply.pool_pubkey || info.network !== reply.network || info.instance_id !== reply.instance_id)
       throw new DepinProtocolError("Bootstrap body/identity mismatch or unsupported protocol");
     for (const key of ["membership_revision", "membership_height", "membership_blockhash"])
       if (info[key] !== reply[key]) throw new DepinProtocolError("Bootstrap membership mismatch");
@@ -5567,7 +5623,7 @@ var neuraiDepinMsg = (() => {
       throw new DepinProtocolError("Invalid pool token/plaintext limit");
     if (!Number.isSafeInteger(info.server_time_ms) || !Number.isInteger(info.maxrecipients) || info.maxrecipients < 1 || info.maxrecipients > 50)
       throw new DepinProtocolError("Invalid pool limits/clock");
-    if (info.depinpoolkeyaddress && !await pubKeyMatchesAddress(hexToBytes(poolPublicKey), info.depinpoolkeyaddress, network))
+    if (info.depinpoolkeyaddress && !await pubKeyMatchesAddress(hexToBytes2(poolPublicKey), info.depinpoolkeyaddress, network))
       throw new PoolPinMismatchError("Pool address/key mismatch");
     const context = Object.freeze({ ...verified.context, clockOffsetMs: info.server_time_ms - Date.now() });
     return {
@@ -5593,7 +5649,7 @@ var neuraiDepinMsg = (() => {
       throw new DepinProtocolError("WIF network (" + wifNetwork + ") does not match the requested network (" + net + ")");
     }
     const publicKeyBytes = secp256k1.getPublicKey(keyBytes, compressed);
-    const publicKey = bytesToHex(publicKeyBytes);
+    const publicKey = bytesToHex2(publicKeyBytes);
     const keyHash = await hash160(publicKeyBytes);
     let finalAddress;
     if (address !== void 0 && address !== null) {
@@ -5609,25 +5665,21 @@ var neuraiDepinMsg = (() => {
       address: finalAddress,
       publicKey,
       network: net,
-      signMessage: (preimage) => signRecoverableMessage(preimage, bytesToHex(keyBytes), { address: finalAddress, compressed }),
+      signMessage: (preimage) => signRecoverableMessage(preimage, bytesToHex2(keyBytes), { address: finalAddress, compressed }),
       signDigest: (digest) => {
         if (!(digest instanceof Uint8Array) || digest.length !== 32) {
           throw new DepinProtocolError("signDigest expects a 32-byte digest");
         }
         return secp256k1.sign(digest, keyBytes).toDERRawBytes();
       },
-      openReply: async (encryptedHex) => {
+      openReply: async (encryptedHex, context) => {
         let message;
         try {
-          message = deserializeEciesMessage(hexToBytes(encryptedHex));
+          message = deserializeEciesMessage(hexToBytes2(encryptedHex));
         } catch (e) {
           throw new DepinReplyDecryptionError("envelope does not deserialize", e);
         }
-        const plaintext = await eciesDecrypt(message, keyBytes, finalAddress);
-        if (plaintext === null) {
-          throw new DepinReplyDecryptionError("envelope is not encrypted for this identity or failed authentication");
-        }
-        return plaintext;
+        return eciesDecrypt(message, keyBytes, context, finalAddress);
       }
     };
   }
@@ -5672,7 +5724,7 @@ var neuraiDepinMsg = (() => {
   }
   async function callDepinRpc({ rpc, context, method, identity, token, address, challenge = "", args = {}, timestampMs, requestId }) {
     assertRpc(rpc);
-    if (!context) throw new DepinProtocolError("Verified pool context is required for RPC 5");
+    if (!context) throw new DepinProtocolError("Verified pool context is required for RPC 6");
     const privateCall = ["depinchallenge", "depinreceivemsg", "depinreceiveseq", "depinclearmsg", "depinsubmitmsg"].includes(method) || method === "depinlistsections" && !!identity;
     if (privateCall) assertIdentityCapabilities(identity, ["signMessage", "openReply"]);
     const request = createDepinRpcRequest({
@@ -5715,7 +5767,7 @@ var neuraiDepinMsg = (() => {
       if (!await pubKeyMatchesAddress(key.bytes, entry.address, network))
         throw new DepinProtocolError("Recipient pubkey does not match its address");
       const id = (await decodeDepinAddress(entry.address, network)).recipientId;
-      if (!recipients.has(id)) recipients.set(id, { address: entry.address, publicKey: bytesToHex(key.bytes) });
+      if (!recipients.has(id)) recipients.set(id, { address: entry.address, publicKey: bytesToHex2(key.bytes) });
     }
     return [...recipients.values()];
   }
@@ -5785,12 +5837,13 @@ var neuraiDepinMsg = (() => {
         throw new DepinProtocolError("Identity key/address mismatch");
     }
     const resolution = await resolveDepinRecipients({ ...params, senderPubKey, senderAddress });
-    const fields = { ...buildParams, senderPubKey, senderAddress, recipientPubKeys: resolution.recipientPubKeys };
+    const fields = { ...buildParams, expectedNetworkHash: context.network, senderPubKey, senderAddress, recipientPubKeys: resolution.recipientPubKeys };
     let built;
     if (identity) {
       const preimage = await buildDepinPreimage(fields);
       const signature = await identity.signDigest(preimage.messageDigest.slice(), {
         kind: "message",
+        expectedNetworkHash: context.network,
         token: params.token,
         senderAddress,
         timestamp: params.timestamp,
@@ -5798,7 +5851,7 @@ var neuraiDepinMsg = (() => {
         encryptedPayloadHex: preimage.encryptedPayloadHex
       });
       built = await assembleDepinMessage({ ...fields, encryptedPayloadHex: preimage.encryptedPayloadHex }, signature);
-      const verification = await verifyDepinReceivedMessage(await parseDepinMessage(built.hex), { network: params.network, senderPubKey });
+      const verification = await verifyDepinReceivedMessage(await parseDepinMessage(built.hex, fields), { network: params.network, expectedNetworkHash: context.network, senderPubKey });
       if (!verification.signatureValid) throw new DepinProtocolError("signDigest returned an invalid message signature");
       built.recipientCount = preimage.recipientCount;
     } else built = await buildDepinMessage(fields);
@@ -5838,9 +5891,13 @@ var neuraiDepinMsg = (() => {
         previous = BigInt(item.sequence);
       }
     }
+    const delivered = Array.isArray(body) ? body : body.messages;
+    if (!Array.isArray(delivered) || delivered.some((message) => typeof message?.sender_pubkey_hex !== "string" || !message.sender_pubkey_hex))
+      throw new DepinProtocolError("RPC 6 messages must include sender_pubkey_hex");
     const decoded = await decodeDepinReceiveResponse(body, {
       network: params.network,
-      openPayload: (bytes) => params.identity.openReply(bytesToHex(bytes)),
+      expectedNetworkHash: context.network,
+      openPayload: (bytes, envelopeContext) => params.identity.openReply(bytesToHex2(bytes), envelopeContext),
       requestedToken: params.requestedToken ?? params.token,
       resolveSenderPubKey: params.resolveSenderPubKey,
       limits: params.limits
@@ -5872,10 +5929,11 @@ var neuraiDepinMsg = (() => {
     return body;
   }
   async function submitDepinMessage(params) {
+    if (!params.context) throw new DepinProtocolError("Verified pool context is required for RPC 6");
     assertIdentityCapabilities(params.identity, ["signMessage", "openReply"]);
-    const parsed = await parseDepinMessage(params.messageHex);
+    const parsed = await parseDepinMessage(params.messageHex, { expectedNetworkHash: params.context.network });
     if (parsed.senderAddress !== params.identity.address) throw new DepinProtocolError("Message sender identity mismatch");
-    const envelope = await wrapMessageForServer(params.messageHex, params.context?.pool_pubkey, params.identity.address);
+    const envelope = await wrapMessageForServer(params.messageHex, params.context?.pool_pubkey, params.identity.address, params.context.network);
     const { body, context } = await callDepinRpc({ ...params, token: "", method: "depinsubmitmsg", args: { encrypted: envelope.encrypted } });
     return { ...decodeSubmitResult(body), context };
   }
@@ -5937,6 +5995,8 @@ var neuraiDepinMsg = (() => {
       clearDepinMessages,
       submitDepinMessage,
       decodeSubmitResult,
+      messageContext,
+      transportContext,
       wrapMessageForServer,
       unwrapMessageFromServer,
       DepinRpcError,
@@ -5953,16 +6013,15 @@ var neuraiDepinMsg = (() => {
       DEPIN_RECEIVE_MAX_LIMIT,
       MAX_DEPIN_TOKEN_LENGTH,
       utils: {
-        hexToBytes,
-        bytesToHex,
+        hexToBytes: hexToBytes2,
+        bytesToHex: bytesToHex2,
         normalizeHex,
-        concatBytes,
+        concatBytes: concatBytes2,
         timingSafeEqual,
         sha256: sha2563,
         doubleSha256,
         ripemd160: ripemd1603,
         hash160,
-        kdfSha256,
         base58Encode,
         base58CheckEncode,
         base58Decode,

@@ -156,7 +156,7 @@ async function usage(): Promise<void> {
     context: poolInfo.context, network: 'test'
   });
   const verified: VerifiedDepinReply = verifyDepinReply({
-    reply: {}, method: 'depingetmsginfo', request: {protocol:5,request_id:'00'.repeat(32),timestamp_ms:1},
+    reply: {}, method: 'depingetmsginfo', request: {protocol:6,request_id:'00'.repeat(32),timestamp_ms:1},
     poolPublicKey: pin.poolPublicKey, expectedNetworkHash: poolInfo.context.network
   });
   await openBoundReply(verified, identity.openReply);

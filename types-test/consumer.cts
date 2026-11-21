@@ -20,7 +20,7 @@ export const values = [
   depin.decryptDepinReceivedMessage, depin.derivePublicKeyForms, depin.deserializeEciesMessage,
   depin.doubleSha256, depin.eciesDecrypt, depin.eciesEncrypt, depin.getDepinPoolInfo,
   depin.getDepinTokenAncestors, depin.hash160, depin.hexToBytes, depin.isDepinTokenInScope,
-  depin.isVerifiedDepinReply, depin.isWIF, depin.kdfSha256, depin.listDepinSectionsPrivate,
+  depin.isVerifiedDepinReply, depin.isWIF, depin.listDepinSectionsPrivate,
   depin.listDepinSectionsPublic, depin.neuraiSignedMessageHash, depin.normalizeHex,
   depin.normalizeNetwork, depin.normalizePrivateKeyTo32Bytes, depin.openBoundReply,
   depin.parseDepinMessage, depin.parsePublicKey, depin.poolKeyFingerprint,

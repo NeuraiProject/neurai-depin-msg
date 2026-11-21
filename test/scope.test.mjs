@@ -48,3 +48,13 @@ test('ancestors with stop_at', () => {
   );
   assert.throws(() => getDepinTokenAncestors('&NEWS/GENERAL', '&OTHER'), /not/);
 });
+
+test('DePIN base and section limits include the ampersand and exclude owner tokens', () => {
+  for (const token of ['&' + 'A'.repeat(119), '&ROOT/' + 'B'.repeat(114)]) {
+    assert.equal(validateDepinSectionToken(token).valid, true);
+    assert.equal(validateDepinSectionToken(token + 'A').valid, false);
+    assert.equal(validateDepinSectionToken(token + 'A', { maxLength: 200 }).valid, false);
+    assert.equal(validateDepinSectionToken(token, { maxLength: 119 }).valid, false);
+    assert.equal(validateDepinSectionToken(token + '!').valid, false);
+  }
+});

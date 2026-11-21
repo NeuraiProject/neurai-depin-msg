@@ -1,4 +1,4 @@
-/** Local identities for RPC 5 and signed CDepinMessage digests.
+/** Local identities for RPC 6 and signed CDepinMessage digests.
  * Keys stay in closures. External signers implement the same capabilities.
  * Exact addresses determine authentication domains and ECIES recipient slots.
  */
@@ -60,18 +60,14 @@ async function createSoftwareIdentity({ privateKey, network, address, addressTyp
       }
       return secp256k1.sign(digest, keyBytes).toDERRawBytes();
     },
-    openReply: async (encryptedHex) => {
+    openReply: async (encryptedHex, context) => {
       let message;
       try {
         message = deserializeEciesMessage(hexToBytes(encryptedHex));
       } catch (e) {
         throw new DepinReplyDecryptionError('envelope does not deserialize', e);
       }
-      const plaintext = await eciesDecrypt(message, keyBytes, finalAddress);
-      if (plaintext === null) {
-        throw new DepinReplyDecryptionError('envelope is not encrypted for this identity or failed authentication');
-      }
-      return plaintext;
+      return eciesDecrypt(message, keyBytes, context, finalAddress);
     },
   };
 }

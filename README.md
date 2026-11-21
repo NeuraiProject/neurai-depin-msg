@@ -1,6 +1,6 @@
 # neurai-depin-msg
 
-Portable Neurai messaging SDK for **RPC 5**, Legacy P2PKH and strict ECDSA v3 addresses. Version 4 requires the updated node; RPC 2, 3 and 4 have no automatic fallback. PQ messaging is outside this version.
+Portable Neurai messaging SDK for **RPC 6**, Legacy P2PKH and strict ECDSA v3 addresses. Version 5 requires the updated node; RPC 2 through 5 have no automatic fallback. PQ messaging is outside this version.
 
 Content uses hybrid secp256k1 ECDH and AES-256-GCM. The relay opens the transport shell, verifies permissions and stores ciphertext. It does not receive the content keys or plaintext.
 
@@ -81,7 +81,7 @@ for (const item of page.messages) {
 
 `hasMore` is the verified node value. Continue using the entire returned cursor, even across membership changes while the stream is unchanged. Sequence values may be `bigint`: never round them or reuse a stringified number as an RPC number. A BigInt-capable transport such as `neurai-rpc.stringifyRpcJson` preserves every digit. Persisting a cursor without its local history can hide older messages on restart; the mobile wallet keeps both in memory.
 
-Reads using sender timestamp/hash remain available only through explicit `mode: 'timestamp'`. They still use fully signed RPC 5 requests. Admission sequences are the default because a late message can have an older sender timestamp.
+Reads using sender timestamp/hash remain available only through explicit `mode: 'timestamp'`. They still use fully signed RPC 6 requests. Admission sequences are the default because a late message can have an older sender timestamp.
 
 ## Membership, failures and external signers
 
@@ -89,13 +89,13 @@ Reads using sender timestamp/hash remain available only through explicit `mode: 
 
 `DepinRpcError` contains a verified error's numeric `code`, `data`, `depinError` and served `context`. On `membership_stale`, discard all cached nonces for the old pool revision, refresh the directory and obtain new challenges. Rebuild and sign a message against the refreshed recipients. Preserve its read cursor if the stream remains unchanged. A restart requires bootstrap; a different stream requires restarting pagination with hash deduplication. Bound retries and apply backoff. The SDK never automatically replays a submit or clear operation after an ambiguous failure.
 
-External identities provide `address`, `publicKey`, `signMessage`, `signDigest` and `openReply`. Authentication callbacks receive `{kind:'rpc', method, request, requestHash}` so a device can reconstruct the RPC 5 preimage. Message callbacks receive the canonical digest and its structured fields. Signature results are checked locally. Old hardware authentication callbacks need their own firmware/library migration.
+External identities provide `address`, `publicKey`, `signMessage`, `signDigest` and `openReply`. Authentication callbacks receive `{kind:'rpc', method, request, requestHash}` so a device can reconstruct the RPC 6 preimage. Message callbacks receive the canonical digest and its structured fields. Signature results are checked locally. Old hardware authentication callbacks need their own firmware/library migration.
 
 `callDepinRpc` handles other migrated methods such as public stats and sections. Admin clear uses an admin challenge and signs its exact mode/hours. `createDepinRpcRequest`, `depinRequestBytes`, `depinRequestHash` and both `buildDepinRpc*Preimage` helpers expose the canonical codec. The older Request/Get/Clear preimage helper names now also require `{method, request}`; they never generate old authentication strings.
 
 ## Format and validation
 
-Legacy-only messages use canonical ECIES 1. Mixed/strict destinations use ECIES 2 (`00 02` plus typed IDs). Parsing rejects invalid points, unsupported versions/types, unordered or duplicated IDs, nonminimal CompactSize, malformed lengths, oversized frames and trailing bytes. Recipient IDs sort by raw bytes, matching Core.
+Legacy and strict destinations use ECIES 3 (`00 03` plus typed IDs). Parsing rejects invalid points, unsupported versions/types, unordered or duplicated IDs, nonminimal CompactSize, malformed lengths, oversized frames and trailing bytes. Recipient IDs sort by raw bytes, matching Core.
 
 Canonical Legacy history remains readable. Some older SDK versions emitted recipient IDs in the opposite order; those noncanonical frames are rejected by the updated node and SDK. Historical examples remain negative fixtures rather than enabling a permissive network fallback.
 
@@ -105,11 +105,11 @@ Hard limits include 50 recipients, 10,240 plaintext message bytes, 16,384 messag
 npm test
 ```
 
-Tests cover independent node RPC 5 vectors, both address families, exact identity binding, encryption, tampering, cursor integers, external signers, declarations and installed ESM/CJS/IIFE consumers. Live node integration is run separately in the private regtest Docker environment; offline unit tests do not contact public nodes.
+Tests cover independent node RPC 6 vectors, both address families, exact identity binding, encryption, tampering, cursor integers, external signers, declarations and installed ESM/CJS/IIFE consumers. Live node integration is run separately in the private regtest Docker environment; offline unit tests do not contact public nodes.
 
 ## Real Core integration
 
-`test/integration/core-driver.py` starts two disposable regtest nodes using Core's functional test framework. It tests all RPC 5 flows, mixed identities, wrong destinations, freezes/reorgs, exact cursors, persistence and stream reset. Build the SDK first and point the runner at a compatible node source/build:
+`test/integration/core-driver.py` starts two disposable regtest nodes using Core's functional test framework. It tests all RPC 6 flows, mixed identities, wrong destinations, freezes/reorgs, exact cursors, persistence and stream reset. Build the SDK first and point the runner at a compatible node source/build:
 
 ```sh
 NEURAI_SOURCE=/path/to/Neurai NODE_BINARY=$(command -v node) \

@@ -60,9 +60,11 @@ export async function baseParams(overrides = {}) {
     messageType: 'group',
     recipientPubKeys: [recipient.pub],
     timestamp: 1753900000,
-    network: 'regtest',
+    network: 'test',
     ...overrides
   };
 }
 
 export { lib, secp256k1 };
+
+export const TEST_GENESIS = '000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d';

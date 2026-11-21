@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the real RPC 5 SDK against two disposable Core regtest wallets.
+"""Run the real RPC 6 SDK against two disposable Core regtest wallets.
 
 Requires NEURAI_SOURCE, NODE_BINARY and the built SDK. Only the test framework
 creates/stops nodes. Private fixture data travels over pipes, never to logs.
@@ -50,7 +50,7 @@ class SDKTest(DepinECDSATest):
                     ('alias', alias, self.secondary), ('outsider', outsider, self.secondary)]
             },
         }
-        script = Path(__file__).with_name('rpc5-core.mjs')
+        script = Path(__file__).with_name('rpc6-core.mjs')
         proc = subprocess.Popen([os.environ['NODE_BINARY'], str(script)], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, text=True)
 

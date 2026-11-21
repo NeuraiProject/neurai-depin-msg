@@ -1,18 +1,11 @@
-/**
- * Neurai Core-compatible hybrid ECIES with AES-256-GCM (see src/depinecies.cpp)
- * - Ephemeral keypair per message
- * - AES key derived from ephemeral privkey via KDF_SHA256
- * - Payload: [Nonce(12) || ciphertext || Tag(16)]
- * - Per-recipient package: [Nonce(12) || AES256_GCM(encKey, aesKey) || Tag(16)]
- * - encKey derived from ECDH secret (secp256k1_ecdh default: SHA256 of the
- *   compressed shared point), then KDF_SHA256
- */
-
+/** DePIN envelope format 3. Content, recipient wraps and key commitment are bound to the supplied context. */
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { gcm } from '@noble/ciphers/aes';
-import { sha256, hash160, kdfSha256 } from './hash.js';
-import { concatBytes, hexToBytes, bytesToHex } from './bytes.js';
-import { readCompactSize, readVector, writeCompactSize, serializeVector } from './serialize.js';
+import { hkdf } from '@noble/hashes/hkdf';
+import { sha256 as sha256Sync } from '@noble/hashes/sha256';
+import { sha256, hash160 } from './hash.js';
+import { concatBytes, hexToBytes, bytesToHex, timingSafeEqual } from './bytes.js';
+import { readCompactSize, readVector, writeCompactSize, serializeVector, serializeString } from './serialize.js';
 import { parsePublicKey, derivePublicKeyForms } from './keys.js';
 import { decodeDepinAddress, pubKeyMatchesAddress, strictEcdsaCommitment } from './address.js';
 
@@ -41,23 +34,23 @@ function randomBytes(length) {
  * AES-256-GCM encryption (noble; runs under Hermes/React Native).
  * noble returns ciphertext||tag with a 16-byte tag at the end, same as WebCrypto.
  */
-async function aes256GcmEncrypt(plaintext, key, nonce) {
+async function aes256GcmEncrypt(plaintext, key, nonce, aad) {
   if (key.length !== 32) throw new Error('Key must be 32 bytes');
   if (nonce.length !== 12) throw new Error('Nonce must be 12 bytes');
 
-  const out = gcm(key, nonce).encrypt(plaintext);
+  const out = gcm(key, nonce, aad).encrypt(plaintext);
   return { ciphertext: out.slice(0, -16), tag: out.slice(-16) };
 }
 
 /**
  * AES-256-GCM decryption. noble throws on authentication failure.
  */
-async function aes256GcmDecrypt(ciphertext, key, nonce, tag) {
+async function aes256GcmDecrypt(ciphertext, key, nonce, tag, aad) {
   if (key.length !== 32) throw new Error('Key must be 32 bytes');
   if (nonce.length !== 12) throw new Error('Nonce must be 12 bytes');
   if (tag.length !== 16) throw new Error('Tag must be 16 bytes');
 
-  return gcm(key, nonce).decrypt(concatBytes(ciphertext, tag));
+  return gcm(key, nonce, aad).decrypt(concatBytes(ciphertext, tag));
 }
 
 /**
@@ -66,7 +59,21 @@ async function aes256GcmDecrypt(ciphertext, key, nonce, tag) {
  * exact bytes, matching Core's CKeyID). Duplicate hash160 entries are
  * rejected; deduplicate exact destination identities before calling.
  */
-async function eciesEncrypt(plaintext, recipientPubKeys) {
+function requireContext(context) {
+  if (!(context instanceof Uint8Array) || context.length !== 32) throw new Error('A 32-byte envelope context is required');
+}
+
+function keyCommitment(context, key) {
+  return sha256Sync(concatBytes(serializeString('Neurai/DePIN/commit/v3'), context, key));
+}
+
+function wrapKey(secret, context, ephemeralPubKey, id) {
+  const info = concatBytes(serializeString('Neurai/DePIN/wrap/v3'), serializeVector(ephemeralPubKey), serializeVector(recipientWireId(id)));
+  return hkdf(sha256Sync, secret, context, info, 32);
+}
+
+async function eciesEncrypt(plaintext, recipientPubKeys, context) {
+  requireContext(context);
   let ephemeralPrivKey;
   for (let attempt = 0; attempt < 128; attempt++) {
     ephemeralPrivKey = randomBytes(32);
@@ -79,11 +86,11 @@ async function eciesEncrypt(plaintext, recipientPubKeys) {
     throw new Error('Invalid ECIES recipient count');
   const ephemeralPubKey = secp256k1.getPublicKey(ephemeralPrivKey, true);
 
-  // AES key derived from ephemeral private key (matches KDF_SHA256 in C++)
-  const aesKey = await kdfSha256(ephemeralPrivKey, 32);
+  const aesKey = randomBytes(32);
+  const commitment = keyCommitment(context, aesKey);
 
   const nonce = randomBytes(12);
-  const { ciphertext, tag } = await aes256GcmEncrypt(plaintext, aesKey, nonce);
+  const { ciphertext, tag } = await aes256GcmEncrypt(plaintext, aesKey, nonce, context);
   const payload = concatBytes(nonce, ciphertext, tag);
 
   const recipientKeys = new Map();
@@ -102,7 +109,7 @@ async function eciesEncrypt(plaintext, recipientPubKeys) {
     // ECDH secret must match libsecp256k1's default: SHA256(compressed(shared_point))
     const sharedPointCompressed = secp256k1.getSharedSecret(ephemeralPrivKey, keyBytes, true);
     const sharedSecret = await sha256(sharedPointCompressed);
-    const encKey = await kdfSha256(sharedSecret, 32);
+    const encKey = wrapKey(sharedSecret, context, ephemeralPubKey, recipientId);
 
     const recipientNonce = randomBytes(12);
     const { ciphertext: encryptedAESKey, tag: recipientTag } = await aes256GcmEncrypt(aesKey, encKey, recipientNonce);
@@ -116,7 +123,7 @@ async function eciesEncrypt(plaintext, recipientPubKeys) {
     recipientKeys.set(keyHashHex, recipientPackage);
   }
 
-  return { ephemeralPubKey, encryptedPayload: payload, recipientKeys };
+  return { version: 3, commitment, ephemeralPubKey, encryptedPayload: payload, recipientKeys };
 }
 
 /** Core base_blob compares raw bytes lexicographically, not numeric endian order. */
@@ -125,18 +132,18 @@ function compareUint160(a, b) {
   return a.length - b.length;
 }
 
-function recipientWireId(id, version) {
-  if (/^[0-9a-f]{40}$/.test(id)) return hexToBytes((version === 2 ? '00' : '') + id);
-  if (version === 2 && /^03[0-9a-f]{64}$/.test(id)) return hexToBytes(id);
+function recipientWireId(id) {
+  if (/^[0-9a-f]{40}$/.test(id)) return hexToBytes('00' + id);
+  if (/^03[0-9a-f]{64}$/.test(id)) return hexToBytes(id);
   throw new Error('Invalid typed recipient id');
 }
 
 function serializeEciesMessage(msg) {
-  const version = [...msg.recipientKeys.keys()].some((id) => id.length === 66) ? 2 : 1;
-  const entries = [...msg.recipientKeys].map(([id, pkg]) => ({ id: recipientWireId(id, version), pkg }));
+  if (msg.commitment?.length !== 32) throw new Error('Invalid key commitment');
+  const entries = [...msg.recipientKeys].map(([id, pkg]) => ({ id: recipientWireId(id), pkg }));
   entries.sort((a, b) => compareUint160(a.id, b.id));
-  const parts = version === 2 ? [new Uint8Array([0, 2])] : [];
-  parts.push(serializeVector(msg.ephemeralPubKey), serializeVector(msg.encryptedPayload), writeCompactSize(entries.length));
+  const parts = [Uint8Array.of(0, 3)];
+  parts.push(serializeVector(msg.ephemeralPubKey), msg.commitment, serializeVector(msg.encryptedPayload), writeCompactSize(entries.length));
   for (const { id, pkg } of entries) {
     parts.push(id, serializeVector(pkg));
   }
@@ -149,7 +156,7 @@ function serializeEciesMessage(msg) {
 function deserializeEciesMessage(serialized, options = {}) {
   const maxPlaintext = options.maxPlaintext ?? 4 * 1024 * 1024;
   const maxRecipients = options.maxRecipients ?? 50;
-  const maxBytes = options.maxBytes ?? 82 + maxPlaintext + 94 * maxRecipients;
+  const maxBytes = options.maxBytes ?? 114 + maxPlaintext + 94 * maxRecipients;
   if (
     !Number.isInteger(maxPlaintext) ||
     maxPlaintext < 1 ||
@@ -159,22 +166,20 @@ function deserializeEciesMessage(serialized, options = {}) {
     maxRecipients > 50 ||
     !Number.isSafeInteger(maxBytes) ||
     maxBytes < 1 ||
-    maxBytes > 82 + 4 * 1024 * 1024 + 94 * 50
+    maxBytes > 114 + 4 * 1024 * 1024 + 94 * 50
   )
     throw new Error('Invalid ECIES parser limits');
   if (!(serialized instanceof Uint8Array) || serialized.length > maxBytes) throw new Error('Invalid ECIES wire budget');
   if (options.allowTrailing) throw new Error('Trailing ECIES bytes are not permitted');
-  let offset = 0,
-    version = 1;
-  if (serialized[0] === 0) {
-    if (serialized[1] !== 2) throw new Error('Unsupported ECIES version');
-    version = 2;
-    offset = 2;
-  }
+  if (serialized[0] !== 0 || serialized[1] !== 3) throw new Error('Unsupported ECIES version');
+  let offset = 2;
   const ephem = readVector(serialized, offset, 33);
   offset = ephem.offset;
   if (ephem.data.length !== 33) throw new Error('ECIES ephemeral key must be compressed');
   parsePublicKey(ephem.data);
+  const commitment = serialized.slice(offset, offset + 32);
+  if (commitment.length !== 32) throw new Error('Truncated key commitment');
+  offset += 32;
   const payload = readVector(serialized, offset, maxPlaintext + 28);
   offset = payload.offset;
   if (payload.data.length < 29) throw new Error('ECIES payload is empty or truncated');
@@ -182,11 +187,10 @@ function deserializeEciesMessage(serialized, options = {}) {
   offset = count.offset;
   if (count.value < 1 || count.value > maxRecipients) throw new Error('Invalid ECIES recipient count');
   const recipientKeys = new Map();
-  let previous = null,
-    hasStrict = false;
+  let previous = null;
   for (let i = 0; i < count.value; i++) {
     const start = offset;
-    const type = version === 2 ? serialized[offset++] : 0;
+    const type = serialized[offset++];
     if (type !== 0 && type !== 3) throw new Error('Unknown ECIES recipient type');
     const length = type === 3 ? 32 : 20;
     if (offset + length > serialized.length) throw new Error('Truncated ECIES recipient id');
@@ -198,22 +202,20 @@ function deserializeEciesMessage(serialized, options = {}) {
     const pkg = readVector(serialized, offset, 60);
     offset = pkg.offset;
     if (pkg.data.length !== 60) throw new Error('ECIES wrapped key must be 60 bytes');
-    hasStrict ||= type === 3;
     recipientKeys.set((type === 3 ? '03' : '') + bytesToHex(payloadId), pkg.data);
   }
-  if (version === 2 && !hasStrict) throw new Error('Noncanonical Legacy-only ECIES v2');
   if (offset !== serialized.length) throw new Error('ECIES trailing bytes');
-  return { version, ephemeralPubKey: ephem.data, encryptedPayload: payload.data, recipientKeys };
+  return { version: 3, commitment, ephemeralPubKey: ephem.data, encryptedPayload: payload.data, recipientKeys };
 }
 
 /**
  * Decrypts a parsed ECIES message with a 32-byte private key. Both public key
  * serializations of the private key are derived and both hash160 ids are
  * looked up, so recipients revealed with an uncompressed key still find their
- * package. Returns plaintext bytes, or null when no package matches or
- * authentication fails.
+ * package. Returns null for an absent recipient. Failed authentication throws.
  */
-async function eciesDecrypt(msg, privKeyBytes, address) {
+async function eciesDecrypt(msg, privKeyBytes, context, address) {
+  requireContext(context);
   const forms = derivePublicKeyForms(privKeyBytes);
   let candidateIds = [
     bytesToHex(await hash160(forms.compressed)),
@@ -227,49 +229,21 @@ async function eciesDecrypt(msg, privKeyBytes, address) {
     if (!(await pubKeyMatchesAddress(form, address))) throw new Error('Decryption key does not match identity address');
     candidateIds = [decoded.recipientId];
   }
-  const packages = [];
-  for (const id of candidateIds) {
-    const pkg = msg.recipientKeys.get(id);
-    if (pkg) packages.push(pkg);
-  }
-  if (packages.length === 0) return null;
+  const id = candidateIds.find(candidate => msg.recipientKeys.has(candidate));
+  return decryptForRecipientId(msg, privKeyBytes, context, id);
+}
 
+// The node supplies the authorized recipient id separately from the ECDH key.
+export async function decryptForRecipientId(msg, privKeyBytes, context, id) {
+  requireContext(context);
+  if (!msg.recipientKeys.has(id)) return null;
+  const pkg = msg.recipientKeys.get(id);
+  const shared = await sha256(secp256k1.getSharedSecret(privKeyBytes, msg.ephemeralPubKey, true));
+  const wrappingKey = wrapKey(shared, context, msg.ephemeralPubKey, id);
+  const key = await aes256GcmDecrypt(pkg.slice(12, -16), wrappingKey, pkg.slice(0, 12), pkg.slice(-16));
+  if (!timingSafeEqual(keyCommitment(context, key), msg.commitment)) throw new Error('Envelope key commitment mismatch');
   const payload = msg.encryptedPayload;
-  // GCM payload: Nonce(12) + ciphertext(>=1) + Tag(16)
-  if (payload.length < 12 + 1 + 16) return null;
-  const payloadNonce = payload.slice(0, 12);
-  const ciphertext = payload.slice(12, payload.length - 16);
-  const payloadTag = payload.slice(payload.length - 16);
-
-  // ECDH secret must match Core's ecdh module: SHA256(compressed(shared_point)).
-  // getSharedSecret(priv, pub) == pointMultiply(pub, priv): raw compressed ECDH point.
-  const sharedPointCompressed = secp256k1.getSharedSecret(privKeyBytes, msg.ephemeralPubKey, true);
-  const sharedSecret = await sha256(sharedPointCompressed);
-  const encKey = await kdfSha256(sharedSecret, 32);
-
-  for (const recipientPackage of packages) {
-    // GCM package: Nonce(12) + encrypted_key(32) + Tag(16) = 60 bytes
-    if (recipientPackage.length < 12 + 32 + 16) continue;
-    const recipientNonce = recipientPackage.slice(0, 12);
-    const encryptedAESKey = recipientPackage.slice(12, recipientPackage.length - 16);
-    const recipientTag = recipientPackage.slice(recipientPackage.length - 16);
-
-    let aesKey;
-    try {
-      aesKey = await aes256GcmDecrypt(encryptedAESKey, encKey, recipientNonce, recipientTag);
-    } catch {
-      continue; // Authentication failed for this package
-    }
-    if (aesKey.length !== 32) continue;
-
-    try {
-      return await aes256GcmDecrypt(ciphertext, aesKey, payloadNonce, payloadTag);
-    } catch {
-      continue;
-    }
-  }
-
-  return null;
+  return aes256GcmDecrypt(payload.slice(12, -16), key, payload.slice(0, 12), payload.slice(-16), context);
 }
 
 export {

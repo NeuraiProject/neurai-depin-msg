@@ -107,7 +107,7 @@ const stages = {
     for (const [name, params] of Object.entries(fixture.identities))
       identities[name] = await sdk.createSoftwareIdentity({ ...params, network: 'regtest' });
     await refresh();
-    assert.equal(pool.info.protocol, 5);
+    assert.equal(pool.info.protocol, 6);
     assert.deepEqual(pool.info.address_types, ['legacy', 'ecdsa']);
     const publicMethods = ['depinpoolstats', 'depinmcpstatus', 'depinlistsections', 'depingetancestorrecipients'];
     for (const method of publicMethods) await call(method);
@@ -297,7 +297,6 @@ const stages = {
 async function testRelays() {
   const workspace = process.env.NEURAI_CLIENT_WORKSPACE;
   const { getRPC } = await import(resolve(workspace, 'rpc/dist/index.mjs'));
-  const WebSocket = require(resolve(workspace, 'services/node_modules/ws'));
   const url = new URL(fixture.url);
   const node = {
     name: 'regtest',
@@ -330,73 +329,76 @@ async function testRelays() {
       { nodes: [node], expected_genesis: fixture.genesis, local_port: 29181, concurrency: 4, depin_rate_limit: 0 },
       true,
     );
-    await launch(
-      'services',
-      {
-        nodes: [node],
-        service_id: 'regtest-sdk-services',
-        network: 'regtest',
-        genesis_hash: fixture.genesis,
-        depin: { rate_limit: 0 },
-        wss: {
-          enabled: true,
-          host: '127.0.0.1',
-          port: 29182,
-          path: '/push',
-          tls_enabled: false,
-          auth_transport: 'sec-websocket-protocol',
-          auth_token: 'regtest-only',
-          zmq_enabled: false,
-          send_initial_state: false,
-        },
-        http: { enabled: true, serve_www: false },
-      },
-      false,
-    );
     const http = (endpoint) => ({ call: getRPC('public', 'public', endpoint) });
-    ws = new WebSocket('ws://127.0.0.1:29182/push', ['wss', 'auth.regtest-only']);
-    await once(ws, 'open');
-    const pending = new Map();
-    let counter = 0;
-    ws.on('message', (bytes) => {
-      const reply = exactParse(bytes.toString());
-      const item = pending.get(reply.id);
-      if (!item) return;
-      pending.delete(reply.id);
-      clearTimeout(item.timer);
-      if (reply.error) item.reject(Object.assign(new Error(reply.error.message), reply.error));
-      else item.resolve(reply.result);
-    });
-    const wssCall = (method, params) =>
-      new Promise((resolve, reject) => {
-        const id = ++counter;
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new Error('WSS integration timeout'));
-        }, 10000);
-        pending.set(id, { resolve, reject, timer });
-        ws.send(stringify({ id, method, params }));
-      });
-    const hello = await wssCall('hello', { client: 'SDK-integration', version: '4.0.0', network: 'regtest', protocol: 'wss/2' });
-    assert.equal(hello.genesis_hash, fixture.genesis);
-    const aliases = {
-      depingetmsginfo: 'msg_info',
-      depinpoolstats: 'pool_stats',
-      depinmcpstatus: 'mcp_status',
-      depingetancestorrecipients: 'ancestor_recipients',
-      depinchallenge: 'challenge',
-      depinreceivemsg: 'receive_msg',
-      depinreceiveseq: 'receive_seq',
-      depinlistsections: 'sections',
-      depinsubmitmsg: 'submit_msg',
-      depinclearmsg: 'clear_msg',
-    };
     const routes = [
       ['RPC client', { call: getRPC(node.username, node.password, node.neurai_url) }],
       ['HTTP proxy', http('http://127.0.0.1:29181/rpc')],
-      ['HTTP indexer', http('http://127.0.0.1:29182/rpc')],
-      ['WSS indexer', { call: (method, params) => wssCall('depin.' + aliases[method], params) }],
     ];
+    if (!process.env.NEURAI_PROXY_ONLY) {
+      const WebSocket = require(resolve(workspace, 'services/node_modules/ws'));
+      await launch(
+        'services',
+        {
+          nodes: [node],
+          service_id: 'regtest-sdk-services',
+          network: 'regtest',
+          genesis_hash: fixture.genesis,
+          depin: { rate_limit: 0 },
+          wss: {
+            enabled: true,
+            host: '127.0.0.1',
+            port: 29182,
+            path: '/push',
+            tls_enabled: false,
+            auth_transport: 'sec-websocket-protocol',
+            auth_token: 'regtest-only',
+            zmq_enabled: false,
+            send_initial_state: false,
+          },
+          http: { enabled: true, serve_www: false },
+        },
+        false,
+      );
+      ws = new WebSocket('ws://127.0.0.1:29182/push', ['wss', 'auth.regtest-only']);
+      await once(ws, 'open');
+      const pending = new Map();
+      let counter = 0;
+      ws.on('message', (bytes) => {
+        const reply = exactParse(bytes.toString());
+        const item = pending.get(reply.id);
+        if (!item) return;
+        pending.delete(reply.id);
+        clearTimeout(item.timer);
+        if (reply.error) item.reject(Object.assign(new Error(reply.error.message), reply.error));
+        else item.resolve(reply.result);
+      });
+      const wssCall = (method, params) =>
+        new Promise((resolve, reject) => {
+          const id = ++counter;
+          const timer = setTimeout(() => {
+            pending.delete(id);
+            reject(new Error('WSS integration timeout'));
+          }, 10000);
+          pending.set(id, { resolve, reject, timer });
+          ws.send(stringify({ id, method, params }));
+        });
+      const hello = await wssCall('hello', { client: 'SDK-integration', version: '5.0.0', network: 'regtest', protocol: 'wss/2' });
+      assert.equal(hello.genesis_hash, fixture.genesis);
+      const aliases = {
+        depingetmsginfo: 'msg_info',
+        depinpoolstats: 'pool_stats',
+        depinmcpstatus: 'mcp_status',
+        depingetancestorrecipients: 'ancestor_recipients',
+        depinchallenge: 'challenge',
+        depinreceivemsg: 'receive_msg',
+        depinreceiveseq: 'receive_seq',
+        depinlistsections: 'sections',
+        depinsubmitmsg: 'submit_msg',
+        depinclearmsg: 'clear_msg',
+      };
+      routes.push(['HTTP indexer', http('http://127.0.0.1:29182/rpc')],
+        ['WSS indexer', { call: (method, params) => wssCall('depin.' + aliases[method], params) }]);
+    }
     for (const [name, adapter] of routes) {
       rpc = adapter;
       await refresh();

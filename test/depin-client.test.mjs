@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as lib from '../src/index.js';
-import { context, pool, holder, reply, mockRpc, CH, bootstrapBody, directory } from './rpc5-helpers.mjs';
+import { context, pool, holder, reply, mockRpc, CH, bootstrapBody, directory } from './rpc6-helpers.mjs';
 for (const family of ['legacy', 'ecdsa']) {
   test(`${family}: challenge, sequence pages, exact cursor, fresh ids and private sections`, async () => {
     const identity = await holder(family);
     const requests = [];
     const rpc = mockRpc(async (method, r) => {
       requests.push(r);
-      assert.equal(r.protocol, 5);
+      assert.equal(r.protocol, 6);
       assert.equal(
         await lib.pubKeyMatchesAddress(
           lib.hexToBytes(
@@ -59,10 +59,10 @@ for (const family of ['legacy', 'ecdsa']) {
       assert.equal(r.token, '');
       assert.equal(r.address, identity.address);
       const outer = lib.deserializeEciesMessage(lib.hexToBytes(r.args.encrypted));
-      const inner = await lib.eciesDecrypt(outer, lib.hexToBytes('66'.repeat(32)), pool.address);
-      const parsed = await lib.parseDepinMessage(new TextDecoder().decode(inner));
+      const inner = await lib.eciesDecrypt(outer, lib.hexToBytes('66'.repeat(32)), lib.transportContext('submit', context.network), pool.address);
+      const parsed = await lib.parseDepinMessage(new TextDecoder().decode(inner), { network: 'test' });
       assert.equal((await lib.verifyDepinReceivedMessage(parsed, { network: 'test' })).signatureValid, true);
-      assert.equal(await lib.decryptDepinReceiveEncryptedPayload(parsed.encryptedPayloadHex, '88'.repeat(32)), 'hello');
+      assert.equal(await lib.decryptDepinReceiveEncryptedPayload(parsed.encryptedPayloadHex, '88'.repeat(32), lib.messageContext(parsed, context.network)), 'hello');
       return reply(method, r, { result: 'success', hash: parsed.hash }, { identity });
     });
     const built = await lib.buildDepinMessageForPool({
@@ -82,6 +82,19 @@ for (const family of ['legacy', 'ecdsa']) {
     assert.equal(receipt.hash, built.messageHash);
   });
 }
+test('signed bootstrap requires integer version lists containing RPC 6 and ECIES 3', async () => {
+  const read = (overrides) => lib.getDepinPoolInfo({
+    rpc: mockRpc((method, request) => reply(method, request, { ...bootstrapBody(), ...overrides })),
+    serviceId: 'service', trust: { mode: 'key', poolPublicKey: pool.publicKey }, network: 'test',
+  });
+  await read({ accepted_protocols: [5, 6, 7], ecies_formats: [2, 3, 4] });
+  for (const [field, version] of [['accepted_protocols', 6], ['ecies_formats', 3]]) {
+    for (const value of [String(version), version, null, {}, [], [version - 1], [String(version)], [version, 'x']]) {
+      await assert.rejects(read({ [field]: value }), lib.DepinProtocolError, field + ' = ' + JSON.stringify(value));
+    }
+  }
+});
+
 test('bootstrap pins genesis, key and root; TOFU is explicit and RPC2 has no fallback', async () => {
   const rpc = mockRpc((m, r) => reply(m, r, bootstrapBody()));
   const result = await lib.getDepinPoolInfo({ rpc, serviceId: 'service', trust: { mode: 'tofu' }, network: 'test' });
@@ -198,9 +211,18 @@ test('explicit private selection works in a directory larger than the message re
   const built = await lib.buildDepinMessageForPool({ ...params, selectedAddresses: [target.address] });
   assert.equal(built.recipientCount, 2);
   assert.equal(rpc.calls[0].params[0].args.max_results, 10000);
-  const encrypted = lib.deserializeEciesMessage(lib.hexToBytes((await lib.parseDepinMessage(built.hex)).encryptedPayloadHex));
+  const encrypted = lib.deserializeEciesMessage(lib.hexToBytes((await lib.parseDepinMessage(built.hex, { network: 'test' })).encryptedPayloadHex));
   assert.equal(encrypted.recipientKeys.size, 2);
-  assert.equal(await lib.eciesDecrypt(encrypted, lib.hexToBytes('99'.repeat(32))), null);
+  assert.equal(await lib.eciesDecrypt(encrypted, lib.hexToBytes('99'.repeat(32)), new Uint8Array(32)), null);
   await assert.rejects(lib.buildDepinMessageForPool(params), /recipient map/);
   await assert.rejects(lib.buildDepinMessageForPool({ ...params, selectedAddresses: ['not-listed'] }), /not an eligible/);
+});
+
+test('submission requires a verified context and received pages require the sender key', async () => {
+  const identity = await holder('legacy');
+  const unused = mockRpc(() => assert.fail('unexpected RPC call'));
+  await assert.rejects(lib.submitDepinMessage({ identity, rpc: unused, messageHex: '00' }), lib.DepinProtocolError);
+  const rpc = mockRpc((method, req) => reply(method, req, { messages: [{}], has_more: false }, { identity }));
+  await assert.rejects(lib.receiveDepinMessages({ rpc, identity, context, token: '&POOL/NEWS', network: 'test',
+    mode: 'timestamp', challenge: CH }), e => e instanceof lib.DepinProtocolError && /sender_pubkey_hex/.test(e.message));
 });

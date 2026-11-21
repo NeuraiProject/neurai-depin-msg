@@ -1,3 +1,5 @@
+import { messageContext } from '../src/index.js';
+import { TEST_GENESIS } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -34,7 +36,7 @@ function rpcShape(parsed) {
 
 test('build -> parse -> recovery-verify round trip', async () => {
   const built = await buildDepinMessage(await baseParams());
-  const parsed = await parseDepinMessage(built.hex);
+  const parsed = await parseDepinMessage(built.hex, { network: 'test' });
   assert.equal(parsed.hash, built.messageHash);
   assert.equal(parsed.messageType, 'group');
 
@@ -101,7 +103,7 @@ test('uncompressed sender end-to-end', async () => {
       senderPubKey: sender.pubUncompressed,
     }),
   );
-  const parsed = await parseDepinMessage(built.hex);
+  const parsed = await parseDepinMessage(built.hex, { network: 'test' });
   const ver = await verifyDepinReceivedMessage(rpcShape(parsed), { network: 'test' });
   assert.equal(ver.signatureValid, true);
   assert.equal(ver.senderPubKey, sender.pubUncompressed);
@@ -109,6 +111,7 @@ test('uncompressed sender end-to-end', async () => {
 
 test('invalid tokens and inputs rejected at build', async () => {
   await assert.rejects(buildDepinMessage(await baseParams({ token: 'NOAMP' })), /Invalid DePIN token/);
+  await assert.rejects(assembleDepinMessage({ token: '&' + 'X'.repeat(120) }, '00'), /Invalid DePIN token/);
   await assert.rejects(buildDepinMessage(await baseParams({ token: '&no' })), /Invalid DePIN token/);
   await assert.rejects(buildDepinMessage(await baseParams({ timestamp: 0 })), /Timestamp/);
   await assert.rejects(buildDepinMessage(await baseParams({ timestamp: 1.5 })), /Timestamp/);
@@ -123,10 +126,7 @@ test('preimage + assemble equals direct build', async () => {
 
   // external signer: sign the canonical preimage hash
   const preimage = concatBytes(
-    serializeString(params.token),
-    serializeString(params.senderAddress),
-    serializeInt64(params.timestamp),
-    new Uint8Array([pre.messageTypeByte]),
+    messageContext({ ...params, messageTypeByte: pre.messageTypeByte }, TEST_GENESIS),
     serializeVector(hexToBytes(pre.encryptedPayloadHex)),
   );
   const hash = await doubleSha256(preimage);
@@ -136,7 +136,7 @@ test('preimage + assemble equals direct build', async () => {
 
   const assembled = await assembleDepinMessage(
     {
-      token: params.token,
+      network: params.network, token: params.token,
       senderAddress: params.senderAddress,
       encryptedPayloadHex: pre.encryptedPayloadHex,
       messageType: params.messageType,
@@ -145,7 +145,7 @@ test('preimage + assemble equals direct build', async () => {
     bytesToHex(der),
   );
 
-  const parsed = await parseDepinMessage(assembled.hex);
+  const parsed = await parseDepinMessage(assembled.hex, { network: 'test' });
   const ver = await verifyDepinReceivedMessage(rpcShape(parsed), { network: 'test' });
   assert.equal(ver.signatureValid, true);
 
@@ -153,7 +153,7 @@ test('preimage + assemble equals direct build', async () => {
   const compactSig = secp256k1.sign(hash, sender.priv).toCompactRawBytes();
   const assembled2 = await assembleDepinMessage(
     {
-      token: params.token,
+      network: params.network, token: params.token,
       senderAddress: params.senderAddress,
       encryptedPayloadHex: pre.encryptedPayloadHex,
       messageType: params.messageType,
@@ -167,7 +167,7 @@ test('preimage + assemble equals direct build', async () => {
   await assert.rejects(
     assembleDepinMessage(
       {
-        token: params.token,
+        network: params.network, token: params.token,
         senderAddress: params.senderAddress,
         encryptedPayloadHex: pre.encryptedPayloadHex,
         messageType: params.messageType,
@@ -194,7 +194,7 @@ test('legacy preimage signature (no messageType) is rejected', async () => {
 
   const assembled = await assembleDepinMessage(
     {
-      token: params.token,
+      network: params.network, token: params.token,
       senderAddress: params.senderAddress,
       encryptedPayloadHex: pre.encryptedPayloadHex,
       messageType: params.messageType,
@@ -203,7 +203,7 @@ test('legacy preimage signature (no messageType) is rejected', async () => {
     bytesToHex(der),
   );
 
-  const parsed = await parseDepinMessage(assembled.hex);
+  const parsed = await parseDepinMessage(assembled.hex, { network: 'test' });
   const ver = await verifyDepinReceivedMessage(rpcShape(parsed), { network: 'test' });
   assert.equal(ver.signatureValid, false);
   assert.equal(ver.authentication, 'invalid');
@@ -211,7 +211,7 @@ test('legacy preimage signature (no messageType) is rejected', async () => {
 
 test('tampering is detected', async () => {
   const built = await buildDepinMessage(await baseParams());
-  const parsed = await parseDepinMessage(built.hex);
+  const parsed = await parseDepinMessage(built.hex, { network: 'test' });
   const shape = rpcShape(parsed);
 
   // flip the declared hash -> mismatch with computed hash
@@ -238,7 +238,7 @@ test('pre-authenticated sentinel is detected exactly', async () => {
   assert.equal(isPreAuthenticatedSentinel(nearly), false);
 
   const built = await buildDepinMessage(await baseParams());
-  const parsed = await parseDepinMessage(built.hex);
+  const parsed = await parseDepinMessage(built.hex, { network: 'test' });
   const shape = { ...rpcShape(parsed), signature_hex: '00'.repeat(65) };
   delete shape.hash;
   const ver = await verifyDepinReceivedMessage(shape, { network: 'test' });
@@ -248,7 +248,7 @@ test('pre-authenticated sentinel is detected exactly', async () => {
 
 test('supplied sender key is bound to the address before use', async () => {
   const built = await buildDepinMessage(await baseParams());
-  const parsed = await parseDepinMessage(built.hex);
+  const parsed = await parseDepinMessage(built.hex, { network: 'test' });
   const shape = rpcShape(parsed);
 
   const ok = await verifyDepinReceivedMessage(shape, { network: 'test', senderPubKey: sender.pub });
@@ -267,15 +267,15 @@ test('supplied sender key is bound to the address before use', async () => {
 
 test('network is required and enforced', async () => {
   const built = await buildDepinMessage(await baseParams());
-  const parsed = await parseDepinMessage(built.hex);
+  const parsed = await parseDepinMessage(built.hex, { network: 'test' });
   await assert.rejects(verifyDepinReceivedMessage(rpcShape(parsed), {}), /network is required/);
 
   // 't' address is not valid under mainnet
   const ver = await verifyDepinReceivedMessage(rpcShape(parsed), { network: 'mainnet' });
   assert.equal(ver.signatureValid, false);
-  assert.match(ver.reason, /address/);
+  assert.match(ver.reason, /address|hash/);
 
-  for (const n of ['test', 'testnet', 'regtest']) {
+  for (const n of ['test', 'testnet']) {
     const v = await verifyDepinReceivedMessage(rpcShape(parsed), { network: n });
     assert.equal(v.signatureValid, true, n);
   }
@@ -287,7 +287,7 @@ test('parse rejects malformed messages', async () => {
   await assert.rejects(parseDepinMessage(built.hex.slice(0, 40)), /truncated|out of bounds/i);
 
   // corrupt the messageType byte (position: after token+sender+timestamp)
-  const parsed = await parseDepinMessage(built.hex);
+  const parsed = await parseDepinMessage(built.hex, { network: 'test' });
   const bytes = hexToBytes(built.hex);
   const tokenLen = 1 + parsed.token.length;
   const senderLen = 1 + parsed.senderAddress.length;

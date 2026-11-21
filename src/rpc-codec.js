@@ -1,4 +1,4 @@
-/** RPC 5 binary signing contract. Never JSON.stringify a signing preimage. */
+/** RPC 6 binary signing contract. Never JSON.stringify a signing preimage. */
 import { sha256 } from '@noble/hashes/sha256';
 import { concatBytes, bytesToHex, hexToBytes } from './bytes.js';
 import { parsePublicKey } from './keys.js';
@@ -6,7 +6,7 @@ import { randomBytes } from './ecies.js';
 import { isDepinTokenInScope } from './scope.js';
 import { DepinProtocolError } from './errors.js';
 
-const DEPIN_RPC_PROTOCOL = 5;
+const DEPIN_RPC_PROTOCOL = 6;
 const ZERO = '00'.repeat(32);
 const MAX_I64 = (1n << 63n) - 1n;
 function fail(message) {
@@ -56,7 +56,7 @@ function optionalInt(a, key, fallback, max = MAX_I64, min = 0n) {
 
 function depinRequestBytes(method, request) {
   const r = request;
-  if (r?.protocol !== 5) fail('RPC protocol 5 required; no legacy fallback');
+  if (r?.protocol !== 6) fail('RPC protocol 6 required; no legacy fallback');
   let network = ZERO,
     pool = '',
     root = '',
@@ -167,7 +167,7 @@ function depinRequestBytes(method, request) {
       case 'depinsubmitmsg':
         keys(a, ['encrypted'], ['encrypted']);
         kind = 1;
-        if (token !== '' || typeof a.encrypted !== 'string' || !/^(?:[0-9a-f]{2})+$/.test(a.encrypted) || a.encrypted.length > 65888)
+        if (token !== '' || typeof a.encrypted !== 'string' || !/^(?:[0-9a-f]{2})+$/.test(a.encrypted) || a.encrypted.length > 2 * (114 + 32768 + 94))
           fail('Invalid submit envelope');
         args = blob(fixed(a.encrypted));
         break;
@@ -198,7 +198,7 @@ function depinRequestBytes(method, request) {
   integer(r.timestamp_ms);
   return concatBytes(
     text('Neurai/DePIN/RPC/request'),
-    number(5, 2),
+    number(6, 2),
     text(method),
     number(kind, 1),
     fixed(network),
@@ -218,7 +218,7 @@ function depinRequestHash(method, request) {
   return bytesToHex(sha256(depinRequestBytes(method, request)));
 }
 function buildDepinRpcRequestPreimage({ method, request }) {
-  return 'DEPIN-RPC-REQUEST-v5|' + depinRequestHash(method, request);
+  return 'DEPIN-RPC-REQUEST-v6|' + depinRequestHash(method, request);
 }
 
 function createDepinRpcRequest({
@@ -232,9 +232,9 @@ function createDepinRpcRequest({
   timestampMs,
   clock = Date.now,
 }) {
-  const request = { protocol: 5, request_id: requestId ?? bytesToHex(randomBytes(32)), timestamp_ms: timestampMs ?? clock() };
+  const request = { protocol: 6, request_id: requestId ?? bytesToHex(randomBytes(32)), timestamp_ms: timestampMs ?? clock() };
   if (method !== 'depingetmsginfo') {
-    if (!context) fail('A verified RPC 5 context is required');
+    if (!context) fail('A verified RPC 6 context is required');
     Object.assign(request, {
       network: context.network,
       pool_pubkey: context.pool_pubkey,
@@ -262,13 +262,13 @@ function buildDepinRpcResponsePreimage({ method, reply, requestHash }) {
   hex(r.membership_blockhash, 32);
   hex(requestHash, 32);
   integer(r.membership_height, -1n, 2147483647n);
-  if (r.protocol !== 5 || (r.body_kind !== 0 && r.body_kind !== 1)) fail('Invalid RPC 5 response');
+  if (r.protocol !== 6 || (r.body_kind !== 0 && r.body_kind !== 1)) fail('Invalid RPC 6 response');
   const content = r.body_kind ? r.encrypted : r.body;
-  if (typeof content !== 'string' || !/^(?:[0-9a-f]{2})+$/.test(content) || content.length > 2 * (82 + 4194304 + 94 * 50))
+  if (typeof content !== 'string' || !/^(?:[0-9a-f]{2})+$/.test(content) || content.length > 2 * (114 + 4194304 + 94 * 50))
     fail('Invalid response body budget/hex');
   const bytes = concatBytes(
     text('Neurai/DePIN/RPC/response'),
-    number(5, 2),
+    number(6, 2),
     text(method),
     fixed(r.network),
     blob(fixed(r.pool_pubkey)),
@@ -281,7 +281,7 @@ function buildDepinRpcResponsePreimage({ method, reply, requestHash }) {
     number(r.body_kind, 1),
     blob(fixed(content)),
   );
-  return 'DEPIN-RPC-RESPONSE-v5|' + bytesToHex(sha256(bytes));
+  return 'DEPIN-RPC-RESPONSE-v6|' + bytesToHex(sha256(bytes));
 }
 
 export {

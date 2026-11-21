@@ -5,21 +5,22 @@
  *   root:   ^&[A-Z0-9._]{3,}$
  *   sub:    ^&[A-Z0-9._]+(/[A-Z0-9._]+)*$ with every '/'-separated part at
  *           least 3 characters long (the first part counts its leading '&').
- * DePIN assets currently exist on testnet/regtest, where the maximum asset
- * name length is 121 (mainnet would be 31).
+ * The DePIN messaging limit is 120 bytes including the leading ampersand.
  */
 
 const DEPIN_ROOT_RE = /^&[A-Z0-9._]{3,}$/;
 const DEPIN_SUB_RE = /^&[A-Z0-9._]+\/[A-Z0-9._/]+$/;
 
-const MAX_DEPIN_TOKEN_LENGTH = 121;
+const MAX_DEPIN_TOKEN_LENGTH = 120;
 
 /**
  * Local, syntactic validation of a DePIN root or section token.
  * Returns { valid, error, parts } — parts is the '/'-split when valid.
  */
 function validateDepinSectionToken(token, options = {}) {
-  const { maxLength = MAX_DEPIN_TOKEN_LENGTH } = options;
+  const maxLength = Number.isFinite(options.maxLength)
+    ? Math.min(options.maxLength, MAX_DEPIN_TOKEN_LENGTH)
+    : MAX_DEPIN_TOKEN_LENGTH;
 
   if (typeof token !== 'string' || token.length === 0) {
     return { valid: false, error: 'Token is required', parts: null };
@@ -61,8 +62,14 @@ function isDepinTokenInScope(messageToken, requestedRootOrSection) {
   const scope = validateDepinSectionToken(requestedRootOrSection);
   if (!msg.valid || !scope.valid) return false;
 
-  return messageToken === requestedRootOrSection ||
-    messageToken.startsWith(requestedRootOrSection + '/');
+  return matchesDepinSection(messageToken, requestedRootOrSection);
+}
+
+// ReadDepinMessage compares sections on component boundaries. Asset issuance
+// validates each part separately, including its minimum length.
+export function matchesDepinSection(token, scope) {
+  return typeof scope === 'string' && scope.length > 0 &&
+    (token === scope || token.startsWith(scope + '/'));
 }
 
 /**

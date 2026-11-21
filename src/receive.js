@@ -1,3 +1,5 @@
+import { parseDepinJson } from './json.js';
+import { messageContext, transportContext, expectedDepinNetwork } from './envelope-context.js';
 /**
  * Non-custodial reception: decode depinreceivemsg results (plain array,
  * paginated object, or {encrypted} privacy wrapper), validate each message
@@ -6,8 +8,7 @@
  * The token filter of depinreceivemsg is not authentication and the response
  * wrapper does not authenticate the server. Everything is validated locally:
  * hash, signature (or explicit pre-authenticated policy), scope, sizes.
- * A payload that does not decrypt is NOT an error: it simply was not
- * encrypted for this key.
+ * An absent recipient has no plaintext. A failed authentication invalidates the message.
  */
 
 import { hexToBytes, bytesToHex, normalizeHex } from './bytes.js';
@@ -20,27 +21,27 @@ import {
   normalizeReceivedMessage,
   verifyDepinReceivedMessage,
 } from './message.js';
-import { isDepinTokenInScope } from './scope.js';
+import { matchesDepinSection } from './scope.js';
 
 const DEFAULT_LIMITS = {
   maxMessages: DEPIN_RECEIVE_MAX_LIMIT,
-  maxPayloadBytes: 82 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS,
+  maxPayloadBytes: 114 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS,
 };
 
 /**
  * Decrypts `encrypted_payload_hex` from Neurai RPC `depinreceivemsg`.
  * Returns the decrypted plaintext (UTF-8) or null if the payload is not
- * intended for the provided private key, or if authentication fails.
+ * intended for the provided private key. Failed authentication throws.
  * Both public key forms (compressed and uncompressed) are tried.
  */
-async function decryptDepinReceiveEncryptedPayload(encryptedPayloadHex, recipientPrivateKey) {
+async function decryptDepinReceiveEncryptedPayload(encryptedPayloadHex, recipientPrivateKey, context) {
   const normalized = normalizeHex(encryptedPayloadHex);
   if (!normalized) throw new Error('Invalid encryptedPayloadHex');
 
   const msg = deserializeEciesMessage(hexToBytes(normalized));
   const privKeyBytes = await normalizePrivateKeyTo32Bytes(recipientPrivateKey);
 
-  const plaintextBytes = await eciesDecrypt(msg, privKeyBytes);
+  const plaintextBytes = await eciesDecrypt(msg, privKeyBytes, context);
   if (plaintextBytes === null) return null;
   return new TextDecoder().decode(plaintextBytes);
 }
@@ -50,11 +51,11 @@ async function decryptDepinReceiveEncryptedPayload(encryptedPayloadHex, recipien
  * the parsed shape. Returns { plaintext } (null when not addressed to this
  * key) — decryption only, no validation.
  */
-async function decryptDepinReceivedMessage(message, privateKey) {
+async function decryptDepinReceivedMessage(message, privateKey, options) {
   const norm = normalizeReceivedMessage(message);
   const privKeyBytes = await normalizePrivateKeyTo32Bytes(privateKey);
   const ecies = deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
-  const plaintextBytes = await eciesDecrypt(ecies, privKeyBytes);
+  const plaintextBytes = await eciesDecrypt(ecies, privKeyBytes, messageContext(norm, expectedDepinNetwork(options.network, options.expectedNetworkHash)));
   return {
     plaintext: plaintextBytes === null ? null : new TextDecoder().decode(plaintextBytes),
   };
@@ -67,7 +68,7 @@ async function decryptDepinReceivedMessage(message, privateKey) {
  * options:
  *   network            required for signature verification
  *   privateKey         optional; when given the payload is decrypted
- *   openPayload        optional callback `(payloadBytes) => bytes|string|null`
+ *   openPayload        optional callback `(payloadBytes, context) => bytes|string|null`
  *                      for external decryptors (hardware); alternative to
  *                      privateKey — `null` means "not for this recipient"
  *   requestedToken     optional; the message token must be in this scope
@@ -129,13 +130,19 @@ async function validateAndDecryptDepinMessage(message, options = {}) {
     return result;
   }
 
-  if (requestedToken !== null && !isDepinTokenInScope(norm.token, requestedToken)) {
+  if (requestedToken !== null && !matchesDepinSection(norm.token, requestedToken)) {
     result.reason = "message token '" + norm.token + "' is outside requested scope '" + requestedToken + "'";
     return result;
   }
 
+  try {
+    deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+  } catch (error) {
+    result.reason = error.message;
+    return result;
+  }
   const verification = await verifyDepinReceivedMessage(message, {
-    network,
+    expectedNetworkHash: options.expectedNetworkHash, network,
     senderPubKey,
     resolveSenderPubKey,
   });
@@ -157,40 +164,37 @@ async function validateAndDecryptDepinMessage(message, options = {}) {
 
   result.ok = true;
 
-  if (privateKey !== null) {
-    try {
-      const ecies = deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
-      const privKeyBytes = await normalizePrivateKeyTo32Bytes(privateKey);
-      const plaintextBytes = await eciesDecrypt(ecies, privKeyBytes);
-      if (plaintextBytes !== null) {
-        result.plaintext = new TextDecoder().decode(plaintextBytes);
-      }
-    } catch (e) {
-      // Structurally invalid ECIES payload: not decryptable by anyone.
-      result.ok = false;
-      result.reason = 'encrypted payload is malformed: ' + e.message;
-      return result;
-    }
-  } else if (openPayload !== null) {
-    if (typeof openPayload !== 'function') {
+  if (privateKey !== null || openPayload !== null) {
+    if (privateKey === null && typeof openPayload !== 'function') {
       throw new Error('options.openPayload must be a function');
     }
+    let envelope;
     try {
-      // Structural check stays local so a malformed payload is still ok:false
-      // even when the external opener would reject it for other reasons.
-      deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+      envelope = deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
     } catch (e) {
       result.ok = false;
       result.reason = 'encrypted payload is malformed: ' + e.message;
       return result;
     }
+    let ctx, key;
     try {
-      const out = await openPayload(norm.encryptedPayload);
+      ctx = messageContext(norm, expectedDepinNetwork(network, options.expectedNetworkHash));
+      key = privateKey === null ? null : await normalizePrivateKeyTo32Bytes(privateKey);
+    } catch (e) {
+      result.ok = false;
+      result.reason = 'Invalid decryption parameters: ' + e.message;
+      return result;
+    }
+    try {
+      const out = key === null
+        ? await openPayload(norm.encryptedPayload, ctx)
+        : await eciesDecrypt(envelope, key, ctx);
       if (out !== null && out !== undefined) {
         result.plaintext = typeof out === 'string' ? out : new TextDecoder().decode(out);
       }
     } catch {
-      // External opener failure: leave plaintext null (not for this key).
+      result.ok = false;
+      result.reason = 'Envelope authentication failed';
     }
   }
 
@@ -220,12 +224,12 @@ async function decodeDepinReceiveResponse(rpcResult, options = {}) {
     if (!privateKey) {
       throw new Error('privateKey is required to unwrap an { encrypted } response');
     }
-    const plaintext = await decryptDepinReceiveEncryptedPayload(payload.encrypted, privateKey);
+    const plaintext = await decryptDepinReceiveEncryptedPayload(payload.encrypted, privateKey, transportContext('reply', expectedDepinNetwork(options.network, options.expectedNetworkHash)));
     if (plaintext === null) {
       throw new Error('Could not decrypt { encrypted } response with the provided key');
     }
     try {
-      payload = JSON.parse(plaintext);
+      payload = parseDepinJson(plaintext);
     } catch {
       throw new Error('Decrypted response wrapper is not valid JSON');
     }
@@ -286,7 +290,7 @@ async function decodeDepinReceiveResponse(rpcResult, options = {}) {
  * This hides the content from the transport only; it does not authenticate
  * the node's identity.
  */
-async function wrapMessageForServer(messageHex, serverPubKeyHex, senderAddress) {
+async function wrapMessageForServer(messageHex, serverPubKeyHex, senderAddress, genesis) {
   if (!messageHex || !serverPubKeyHex || !senderAddress) {
     throw new Error('messageHex, serverPubKeyHex, and senderAddress are required');
   }
@@ -307,7 +311,7 @@ async function wrapMessageForServer(messageHex, serverPubKeyHex, senderAddress) 
   // node), so the hex string itself is encrypted as UTF-8 bytes, not the raw
   // binary message.
   const messageBytes = new TextEncoder().encode(normalizedMsg);
-  const eciesMsg = await eciesEncrypt(messageBytes, [serverPubKey]);
+  const eciesMsg = await eciesEncrypt(messageBytes, [serverPubKey], transportContext('submit', genesis));
 
   return {
     sender: senderAddress,
@@ -331,11 +335,11 @@ async function unwrapMessageFromServer(encryptedHex, recipientPrivateKeyWifOrHex
     privKeyHex = await wifToHex(privKeyHex);
   }
 
-  const decrypted = await decryptDepinReceiveEncryptedPayload(encryptedHex, privKeyHex);
+  const decrypted = await decryptDepinReceiveEncryptedPayload(encryptedHex, privKeyHex, transportContext('reply', expectedDepinNetwork(options.network, options.expectedNetworkHash)));
   if (decrypted === null || !options.parseJson) return decrypted;
 
   try {
-    return JSON.parse(decrypted);
+    return parseDepinJson(decrypted);
   } catch {
     throw new Error('Decrypted server response is not valid JSON');
   }

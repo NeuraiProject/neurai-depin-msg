@@ -16,11 +16,11 @@ export async function holder(addressType = 'legacy', key = '77'.repeat(32)) {
   return lib.createSoftwareIdentity({ privateKey: key, network: 'test', addressType });
 }
 export async function reply(method, request, body, { identity, served = context } = {}) {
-  const r = { ...served, protocol: 5, request_hash: lib.depinRequestHash(method, request), body_kind: identity ? 1 : 0 };
+  const r = { ...served, protocol: 6, request_hash: lib.depinRequestHash(method, request), body_kind: identity ? 1 : 0 };
   const bytes = new TextEncoder().encode(stringify(body));
   if (identity)
     r.encrypted = lib.bytesToHex(
-      lib.serializeEciesMessage(await lib.eciesEncrypt(bytes, [{ address: identity.address, publicKey: identity.publicKey }])),
+      lib.serializeEciesMessage(await lib.eciesEncrypt(bytes, [{ address: identity.address, publicKey: identity.publicKey }], lib.transportContext('reply', served.network))),
     );
   else r.body = lib.bytesToHex(bytes);
   r.poolsig = lib.signRecoverableMessage(lib.buildDepinRpcResponsePreimage({ method, reply: r, requestHash: r.request_hash }), POOL_KEY);
@@ -40,7 +40,7 @@ export function bootstrapBody(served = context) {
   return {
     enabled: true,
     token: served.pool_root,
-    protocol: 5,
+    protocol: 6,
     depinpoolpkey: pool.publicKey,
     depinpoolkeyaddress: pool.address,
     maxrecipients: 20,
@@ -51,9 +51,9 @@ export function bootstrapBody(served = context) {
     membership_height: served.membership_height,
     membership_blockhash: served.membership_blockhash,
     server_time_ms: Date.now(),
-    accepted_protocols: [5],
+    accepted_protocols: [6],
     address_types: ['legacy', 'ecdsa'],
-    ecies_formats: [1, 2],
+    ecies_formats: [3],
   };
 }
 export function directory(identities, token = '&POOL/NEWS') {

@@ -1,3 +1,5 @@
+import { parse } from 'lossless-json';
+
 /** Detect duplicate JSON property names, including equal values and escaped names.
  * Syntax and numeric decoding are delegated to the JSON parser afterwards.
  */
@@ -29,3 +31,11 @@ function assertNoDuplicateJsonKeys(text) {
 }
 
 export { assertNoDuplicateJsonKeys };
+
+/** Keep admission cursors exact when a decrypted response passes through JSON. */
+export function parseDepinJson(text) {
+  assertNoDuplicateJsonKeys(text);
+  return parse(text, null, token => /^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token))
+    ? BigInt(token)
+    : Number(token));
+}

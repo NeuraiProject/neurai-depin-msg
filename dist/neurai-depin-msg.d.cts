@@ -1,12 +1,12 @@
 /**
- * Type definitions for @neuraiproject/neurai-depin-msg 4.0.0
- * (DePIN Messaging Protocol 5)
+ * Type definitions for @neuraiproject/neurai-depin-msg 5.0.0
+ * (DePIN Messaging Protocol 6)
  */
 
 export type Network = 'mainnet' | 'test' | 'testnet' | 'regtest';
 export type MessageType = 'private' | 'group';
-/** Protocol 5: the protocol-1 gateway sentinel is always 'invalid'
- *  (reason 'protocol-1-preauthenticated'). */
+/** RPC 6 reports the historical gateway sentinel as 'invalid'
+ *  with reason 'protocol-1-preauthenticated'. */
 export type Authentication = 'signature' | 'invalid';
 
 // ---------------------------------------------------------------------------
@@ -28,8 +28,8 @@ export interface BuildDepinMessageParams {
   recipientPubKeys: Array<string | Recipient>;
   /** Unix seconds; Core rejects timestamps more than 60 s in the future. */
   timestamp: number;
-  /** Pins the senderAddress prefix; omitted = any known Neurai prefix. */
-  network?: Network;
+  network: Network;
+  expectedNetworkHash?: string;
 }
 
 export interface BuildDepinMessageResult {
@@ -58,7 +58,7 @@ export interface BuildDepinPreimageResult {
 
 export function buildDepinPreimage(params: Omit<BuildDepinMessageParams, 'privateKey'>): Promise<BuildDepinPreimageResult>;
 
-export interface AssembleDepinMessageParams {
+export type AssembleDepinMessageParams = EnvelopeNetwork & {
   token: string;
   senderAddress: string;
   encryptedPayloadHex: string;
@@ -90,7 +90,7 @@ export interface ParsedDepinMessage {
   size: number;
 }
 
-export function parseDepinMessage(hexOrBytes: string | Uint8Array, options?: { maxPayloadBytes?: number }): Promise<ParsedDepinMessage>;
+export function parseDepinMessage(hexOrBytes: string | Uint8Array, options: EnvelopeNetwork & { maxPayloadBytes?: number }): Promise<ParsedDepinMessage>;
 
 /** RPC shape returned by depinreceivemsg. */
 export interface ReceivedDepinMessage {
@@ -100,10 +100,12 @@ export interface ReceivedDepinMessage {
   timestamp: number;
   message_type: MessageType;
   encrypted_payload_hex: string;
+  sender_pubkey_hex?: string;
   signature_hex: string;
 }
 
 export interface VerifyOptions {
+  expectedNetworkHash?: string;
   network: Network;
   /** Optional fast path; still bound to the sender address before use. */
   senderPubKey?: string;
@@ -137,7 +139,7 @@ export interface ValidateAndDecryptOptions extends VerifyOptions {
   privateKey?: string | null;
   /** External ECIES opener (hardware): receives the raw payload bytes and
    *  returns plaintext, or null when the key is not among the recipients. */
-  openPayload?: ((payloadBytes: Uint8Array) => Promise<Uint8Array | string | null> | Uint8Array | string | null) | null;
+  openPayload?: ((payloadBytes: Uint8Array, context: Uint8Array) => Promise<Uint8Array | string | null> | Uint8Array | string | null) | null;
   requestedToken?: string | null;
   limits?: ReceiveLimits;
 }
@@ -170,9 +172,9 @@ export interface DecodedReceiveResponse {
 
 export function decodeDepinReceiveResponse(rpcResult: unknown, options: ValidateAndDecryptOptions): Promise<DecodedReceiveResponse>;
 
-export function decryptDepinReceivedMessage(message: ReceivedDepinMessage, privateKey: string): Promise<{ plaintext: string | null }>;
+export function decryptDepinReceivedMessage(message: ReceivedDepinMessage, privateKey: string, options: EnvelopeNetwork): Promise<{ plaintext: string | null }>;
 
-export function decryptDepinReceiveEncryptedPayload(encryptedPayloadHex: string, recipientPrivateKey: string): Promise<string | null>;
+export function decryptDepinReceiveEncryptedPayload(encryptedPayloadHex: string, recipientPrivateKey: string, context: Uint8Array): Promise<string | null>;
 
 // ---------------------------------------------------------------------------
 // Recipient resolution / assisted send (network injected)
@@ -263,12 +265,13 @@ export function wrapMessageForServer(
   messageHex: string,
   serverPubKeyHex: string,
   senderAddress: string,
+  genesis: string,
 ): Promise<{ sender: string; encrypted: string }>;
 
 export function unwrapMessageFromServer(
   encryptedHex: string,
   recipientPrivateKey: string,
-  options?: { parseJson?: boolean },
+  options: EnvelopeNetwork & { parseJson?: boolean },
 ): Promise<string | unknown | null>;
 
 // ---------------------------------------------------------------------------
@@ -329,7 +332,6 @@ export function sha256(data: Uint8Array): Promise<Uint8Array>;
 export function doubleSha256(data: Uint8Array): Promise<Uint8Array>;
 export function ripemd160(data: Uint8Array): Uint8Array;
 export function hash160(data: Uint8Array): Promise<Uint8Array>;
-export function kdfSha256(sharedSecret: Uint8Array, outputLen: number): Promise<Uint8Array>;
 export function base58Encode(bytes: Uint8Array): string;
 export function base58CheckEncode(version: number, payload: Uint8Array): Promise<string>;
 export function base58Decode(str: string): Uint8Array;
@@ -344,20 +346,25 @@ export interface Recipient {
   publicKey: string | Uint8Array;
   network?: Network;
 }
+export type EnvelopeNetwork = { network: Network; expectedNetworkHash?: string } | { expectedNetworkHash: string; network?: Network };
+export function messageContext(fields: { token: string; senderAddress: string; timestamp: number; messageTypeByte: number }, genesis: string): Uint8Array;
+export function transportContext(use: 'reply' | 'submit', genesis: string): Uint8Array;
+
 export interface EciesMessage {
-  version?: 1 | 2;
+  version: 3;
+  commitment: Uint8Array;
   ephemeralPubKey: Uint8Array;
   encryptedPayload: Uint8Array;
   recipientKeys: Map<string, Uint8Array>;
 }
 
-export function eciesEncrypt(plaintext: Uint8Array, recipientPubKeys: Array<string | Uint8Array | Recipient>): Promise<EciesMessage>;
+export function eciesEncrypt(plaintext: Uint8Array, recipientPubKeys: Array<string | Uint8Array | Recipient>, context: Uint8Array): Promise<EciesMessage>;
 export function serializeEciesMessage(msg: EciesMessage): Uint8Array;
 export function deserializeEciesMessage(
   serialized: Uint8Array,
   options?: { maxBytes?: number; maxRecipients?: number; maxPlaintext?: number },
 ): EciesMessage;
-export function eciesDecrypt(msg: EciesMessage, privKeyBytes: Uint8Array, address?: string): Promise<Uint8Array | null>;
+export function eciesDecrypt(msg: EciesMessage, privKeyBytes: Uint8Array, context: Uint8Array, address?: string): Promise<Uint8Array | null>;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -426,9 +433,9 @@ export function verifyRecoverableMessage(
   address?: string,
 ): boolean;
 
-export const DEPIN_RPC_PROTOCOL: 5;
+export const DEPIN_RPC_PROTOCOL: 6;
 export interface DepinBootstrapRequest {
-  protocol: 5;
+  protocol: 6;
   request_id: string;
   timestamp_ms: number | bigint;
 }
@@ -477,12 +484,12 @@ export function createDepinRpcRequest(params: CreateDepinRpcRequestParams): Depi
 export function depinRequestBytes(method: string, request: DepinBootstrapRequest | DepinRpcRequest): Uint8Array;
 export function depinRequestHash(method: string, request: DepinBootstrapRequest | DepinRpcRequest): string;
 export function buildDepinRpcRequestPreimage(params: { method: string; request: DepinBootstrapRequest | DepinRpcRequest }): string;
-/** Compatibility names use the full RPC 5 request. Old DEPIN-REQ/GET/CLEAR fields are rejected. */
+/** Compatibility names use the full RPC 6 request. Old DEPIN-REQ/GET/CLEAR fields are rejected. */
 export const buildDepinRequestPreimage: typeof buildDepinRpcRequestPreimage;
 export const buildDepinGetPreimage: typeof buildDepinRpcRequestPreimage;
 export const buildDepinClearPreimage: typeof buildDepinRpcRequestPreimage;
 export interface DepinReplyFields extends Omit<DepinRpcContext, 'clockOffsetMs'> {
-  protocol: 5;
+  protocol: 6;
   request_hash: string;
   body_kind: 0 | 1;
   poolsig: string;
@@ -524,7 +531,7 @@ export function verifyDepinReply(params: {
   expectedNetworkHash?: string;
 }): VerifiedDepinReply;
 export function decodePlainReply(reply: VerifiedDepinReply): Record<string, unknown>;
-export type OpenReply = (encryptedHex: string) => Promise<Uint8Array | string> | Uint8Array | string;
+export type OpenReply = (encryptedHex: string, context: Uint8Array) => Promise<Uint8Array | string | null> | Uint8Array | string | null;
 export function openBoundReply(reply: VerifiedDepinReply, opener: string | OpenReply): Promise<Record<string, unknown>>;
 export interface PoolPin {
   serviceId: string;
@@ -539,7 +546,7 @@ export interface DepinPoolInfoResult {
     token: string;
     maxrecipients: number;
     maxmessagesize: number;
-    protocol: 5;
+    protocol: 6;
     depinpoolpkey: string;
     depinpoolkeyaddress?: string;
     server_time_ms: number;
@@ -571,6 +578,7 @@ export interface DepinAuthSigningContext {
 }
 export interface DepinMessageSigningContext {
   kind: 'message';
+  expectedNetworkHash: string;
   token: string;
   senderAddress: string;
   timestamp: number;
@@ -578,6 +586,7 @@ export interface DepinMessageSigningContext {
   encryptedPayloadHex: string;
 }
 export type SignMessage = (preimage: string, context?: DepinAuthSigningContext) => Promise<string> | string;
+/** Return the DER or compact signature, or throw when the signer declines. */
 export type SignDigest = (digest: Uint8Array, context?: DepinMessageSigningContext) => Promise<Uint8Array | string> | Uint8Array | string;
 export interface HolderIdentity {
   address: string;

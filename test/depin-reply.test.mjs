@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as lib from '../src/index.js';
-import { context, pool, holder, reply, mockRpc, CH } from './rpc5-helpers.mjs';
+import { context, pool, holder, reply, mockRpc, CH } from './rpc6-helpers.mjs';
 function request(method = 'depinpoolstats') {
   return lib.createDepinRpcRequest({ method, context });
 }
@@ -78,15 +78,15 @@ test('private replies require exactly the addressed family, even with the same c
 test('GCM payload, key package and unrelated key fail closed', async () => {
   const identity = await holder(),
     key = lib.hexToBytes('77'.repeat(32));
-  const encrypted = await lib.eciesEncrypt(new Uint8Array([1, 2, 3]), [identity.publicKey]);
-  assert.equal(await lib.eciesDecrypt(encrypted, lib.hexToBytes('88'.repeat(32))), null);
+  const encrypted = await lib.eciesEncrypt(new Uint8Array([1, 2, 3]), [identity.publicKey], new Uint8Array(32));
+  assert.equal(await lib.eciesDecrypt(encrypted, lib.hexToBytes('88'.repeat(32)), new Uint8Array(32)), null);
   const payload = { ...encrypted, encryptedPayload: encrypted.encryptedPayload.slice() };
   payload.encryptedPayload[payload.encryptedPayload.length - 1] ^= 1;
-  assert.equal(await lib.eciesDecrypt(payload, key), null);
+  await assert.rejects(lib.eciesDecrypt(payload, key, new Uint8Array(32)));
   const packages = new Map([...encrypted.recipientKeys].map(([id, bytes]) => [id, bytes.slice()]));
   const pkg = [...packages.values()][0];
   pkg[pkg.length - 1] ^= 1;
-  assert.equal(await lib.eciesDecrypt({ ...encrypted, recipientKeys: packages }, key), null);
+  await assert.rejects(lib.eciesDecrypt({ ...encrypted, recipientKeys: packages }, key, new Uint8Array(32)));
 });
 
 test('a valid pool signature does not make duplicate JSON fields acceptable', async () => {

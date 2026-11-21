@@ -1,5 +1,6 @@
+import { messageContext, transportContext } from './envelope-context.js';
 /**
- * @neuraiproject/neurai-depin-msg — DePIN Messaging RPC 5 client.
+ * @neuraiproject/neurai-depin-msg — DePIN Messaging RPC 6 client.
  *
  * Build, send-prepare, receive, validate, and decrypt DePIN encrypted
  * messages for the Neurai blockchain. Self-contained (noble crypto), runs in
@@ -16,7 +17,7 @@
  */
 
 import { hexToBytes, bytesToHex, normalizeHex, concatBytes, timingSafeEqual } from './bytes.js';
-import { sha256, doubleSha256, ripemd160, hash160, kdfSha256 } from './hash.js';
+import { sha256, doubleSha256, ripemd160, hash160 } from './hash.js';
 import { base58Encode, base58CheckEncode, base58Decode, base58CheckDecode } from './base58.js';
 import {
   P2PKH_PREFIX,
@@ -106,6 +107,8 @@ import {
   buildDepinRpcResponsePreimage,
 } from './rpc-codec.js';
 
+export { messageContext, transportContext };
+
 export {
   DEPIN_RPC_PROTOCOL,
   depinRequestBytes,
@@ -131,7 +134,7 @@ export {
   validateAndDecryptDepinMessage,
   decryptDepinReceiveEncryptedPayload,
 
-  // RPC-5 authentication (§3.3, §7)
+  // RPC-6 authentication (§3.3, §7)
   NEURAI_MESSAGE_MAGIC,
   neuraiSignedMessageHash,
   signRecoverableMessage,
@@ -144,7 +147,7 @@ export {
   buildDepinGetPreimage,
   buildDepinClearPreimage,
 
-  // RPC-5 reply envelopes and pinning (§6)
+  // RPC-6 reply envelopes and pinning (§6)
   isVerifiedDepinReply,
   buildDepinReplyPreimage,
   verifyDepinReply,
@@ -157,7 +160,7 @@ export {
   createSoftwareIdentity,
   assertIdentityCapabilities,
 
-  // RPC-5 client flows (network injected)
+  // RPC-6 client flows (network injected)
   callDepinRpc,
   getDepinPoolInfo,
   decodeDepinRecipientDirectory,
@@ -211,7 +214,6 @@ export {
   doubleSha256,
   ripemd160,
   hash160,
-  kdfSha256,
   base58Encode,
   base58CheckEncode,
   base58Decode,
@@ -292,6 +294,7 @@ if (typeof globalThis !== 'undefined') {
     submitDepinMessage,
     decodeSubmitResult,
 
+    messageContext, transportContext,
     wrapMessageForServer,
     unwrapMessageFromServer,
     DepinRpcError,
@@ -317,7 +320,6 @@ if (typeof globalThis !== 'undefined') {
       doubleSha256,
       ripemd160,
       hash160,
-      kdfSha256,
       base58Encode,
       base58CheckEncode,
       base58Decode,

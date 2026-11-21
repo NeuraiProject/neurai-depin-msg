@@ -1,10 +1,10 @@
-/** Authenticated RPC 5 replies. Shape -> request/identity binding -> signature -> opening. */
+import { expectedDepinNetwork, transportContext } from './envelope-context.js';
+/** Authenticated RPC 6 replies. Shape -> request/identity binding -> signature -> opening. */
 import { sha256 } from '@noble/hashes/sha256';
-import { parse } from 'lossless-json';
-import { assertNoDuplicateJsonKeys } from './json.js';
+import { parseDepinJson } from './json.js';
 import { bytesToHex, hexToBytes } from './bytes.js';
 import { parsePublicKey, normalizePrivateKeyTo32Bytes } from './keys.js';
-import { pubKeyMatchesAddress, normalizeNetwork, decodeDepinAddress } from './address.js';
+import { pubKeyMatchesAddress, decodeDepinAddress } from './address.js';
 import { deserializeEciesMessage, eciesDecrypt } from './ecies.js';
 import { base64Decode, recoverPublicKeyFromMessage } from './signmessage.js';
 import { validateDepinSectionToken } from './scope.js';
@@ -12,20 +12,10 @@ import { depinRequestHash, buildDepinRpcResponsePreimage } from './rpc-codec.js'
 import { DepinProtocolError, DepinReplyAuthenticationError, DepinReplyDecryptionError, PoolPinMismatchError } from './errors.js';
 
 const MAX_DECODED_JSON_BYTES = 4 * 1024 * 1024;
-const MAX_REPLY_HEX_CHARS = 2 * (82 + MAX_DECODED_JSON_BYTES + 94 * 50);
+const MAX_REPLY_HEX_CHARS = 2 * (114 + MAX_DECODED_JSON_BYTES + 94 * 50);
 const VERIFIED_REPLIES = new WeakSet();
 function isVerifiedDepinReply(value) {
   return !!value && VERIFIED_REPLIES.has(value);
-}
-const MAIN_GENESIS = '00000044d33c0c0ba019be5c0249730424a69cb4c222153322f68c6104484806';
-const TEST_GENESIS = '000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d';
-function expectedDepinNetwork(network, expectedNetworkHash) {
-  if (expectedNetworkHash !== undefined) {
-    if (!/^[0-9a-f]{64}$/.test(expectedNetworkHash)) throw new DepinProtocolError('Invalid expected genesis');
-    return expectedNetworkHash;
-  }
-  if (network === 'regtest') throw new DepinProtocolError('regtest requires expectedNetworkHash');
-  return normalizeNetwork(network) === 'mainnet' ? MAIN_GENESIS : TEST_GENESIS;
 }
 function poolKeyFingerprint(pubKey) {
   const hash = bytesToHex(sha256(hexToBytes(parsePublicKey(pubKey).pointId)));
@@ -52,7 +42,7 @@ function verifyDepinReply({ reply, method, request, poolPublicKey, expectedNetwo
     'poolsig',
   ];
   if (Object.keys(reply).length !== fields.length || fields.some((k) => !Object.prototype.hasOwnProperty.call(reply, k)))
-    throw new DepinProtocolError('Invalid RPC 5 reply fields');
+    throw new DepinProtocolError('Invalid RPC 6 reply fields');
   const requestHash = depinRequestHash(method, request);
   if (reply.request_hash !== requestHash) throw new DepinReplyAuthenticationError('Reply request hash mismatch');
   const expectedKey = parsePublicKey(poolPublicKey);
@@ -104,8 +94,7 @@ function parseJsonBytes(bytes, context) {
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     // Cursor integers must remain exact across decode, storage and the next signature.
-    assertNoDuplicateJsonKeys(text);
-    const value = parse(text, null, (s) => (/^-?\d+$/.test(s) && !Number.isSafeInteger(Number(s)) ? BigInt(s) : Number(s)));
+    const value = parseDepinJson(text);
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Reply JSON must be an object');
     return value;
   } catch (cause) {
@@ -123,12 +112,13 @@ async function openBoundReply(verified, opener) {
   const recipient = await decodeDepinAddress(verified.address);
   if (message.recipientKeys.size !== 1 || !message.recipientKeys.has(recipient.recipientId))
     throw new DepinReplyDecryptionError('Reply recipient identity mismatch');
+  const context = transportContext('reply', verified.context.network);
   let bytes;
   try {
     bytes =
       typeof opener === 'function'
-        ? await opener(verified.replyHex)
-        : await eciesDecrypt(message, await normalizePrivateKeyTo32Bytes(opener), verified.address);
+        ? await opener(verified.replyHex, context)
+        : await eciesDecrypt(message, await normalizePrivateKeyTo32Bytes(opener), context, verified.address);
     if (typeof bytes === 'string') bytes = new TextEncoder().encode(bytes);
     if (!(bytes instanceof Uint8Array)) throw new Error('Opener did not return plaintext bytes');
   } catch (cause) {
@@ -136,6 +126,10 @@ async function openBoundReply(verified, opener) {
   }
   return parseJsonBytes(bytes, verified.method);
 }
+function supportsVersion(versions, required) {
+  return Array.isArray(versions) && versions.every(Number.isSafeInteger) && versions.includes(required);
+}
+
 async function decodeDepinPoolInfo({ reply, request, trust, serviceId, network, expectedNetworkHash }) {
   if (!trust || !['pinned', 'key', 'tofu'].includes(trust.mode) || typeof serviceId !== 'string' || !serviceId)
     throw new DepinProtocolError('Explicit service identity and trust mode required');
@@ -147,8 +141,9 @@ async function decodeDepinPoolInfo({ reply, request, trust, serviceId, network, 
   const verified = verifyDepinReply({ reply, method: 'depingetmsginfo', request, poolPublicKey, expectedNetworkHash: expectedGenesis });
   const info = decodePlainReply(verified);
   if (
-    info.protocol !== 5 ||
-    !info.accepted_protocols?.includes(5) ||
+    info?.protocol !== 6 ||
+    !supportsVersion(info.accepted_protocols, 6) ||
+    !supportsVersion(info.ecies_formats, 3) ||
     info.token !== reply.pool_root ||
     info.depinpoolpkey !== reply.pool_pubkey ||
     info.network !== reply.network ||

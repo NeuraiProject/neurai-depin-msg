@@ -84,9 +84,9 @@ __export(index_exports, {
   isDepinTokenInScope: () => isDepinTokenInScope,
   isVerifiedDepinReply: () => isVerifiedDepinReply,
   isWIF: () => isWIF,
-  kdfSha256: () => kdfSha256,
   listDepinSectionsPrivate: () => listDepinSectionsPrivate,
   listDepinSectionsPublic: () => listDepinSectionsPublic,
+  messageContext: () => messageContext,
   neuraiSignedMessageHash: () => neuraiSignedMessageHash,
   normalizeHex: () => normalizeHex,
   normalizeNetwork: () => normalizeNetwork,
@@ -108,6 +108,7 @@ __export(index_exports, {
   strictEcdsaCommitment: () => strictEcdsaCommitment,
   submitDepinMessage: () => submitDepinMessage,
   timingSafeEqual: () => timingSafeEqual,
+  transportContext: () => transportContext,
   unwrapMessageFromServer: () => unwrapMessageFromServer,
   validateAndDecryptDepinMessage: () => validateAndDecryptDepinMessage,
   validateDepinSectionToken: () => validateDepinSectionToken,
@@ -118,6 +119,9 @@ __export(index_exports, {
   wrapMessageForServer: () => wrapMessageForServer
 });
 module.exports = __toCommonJS(index_exports);
+
+// src/envelope-context.js
+var import_sha2563 = require("@noble/hashes/sha256");
 
 // src/bytes.js
 function concatBytes(...arrays) {
@@ -160,6 +164,115 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
+// src/serialize.js
+function writeCompactSize(value) {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error("CompactSize must be a non-negative integer");
+  }
+  if (value < 253) {
+    return new Uint8Array([value]);
+  } else if (value <= 65535) {
+    const buf = new Uint8Array(3);
+    buf[0] = 253;
+    buf[1] = value & 255;
+    buf[2] = value >> 8 & 255;
+    return buf;
+  } else if (value <= 4294967295) {
+    const buf = new Uint8Array(5);
+    buf[0] = 254;
+    buf[1] = value & 255;
+    buf[2] = value >> 8 & 255;
+    buf[3] = value >> 16 & 255;
+    buf[4] = value >> 24 & 255;
+    return buf;
+  } else {
+    const buf = new Uint8Array(9);
+    buf[0] = 255;
+    const low = value >>> 0;
+    const high = Math.floor(value / 4294967296) >>> 0;
+    buf[1] = low & 255;
+    buf[2] = low >> 8 & 255;
+    buf[3] = low >> 16 & 255;
+    buf[4] = low >> 24 & 255;
+    buf[5] = high & 255;
+    buf[6] = high >> 8 & 255;
+    buf[7] = high >> 16 & 255;
+    buf[8] = high >> 24 & 255;
+    return buf;
+  }
+}
+function readCompactSize(buf, offset) {
+  if (offset >= buf.length) throw new Error("CompactSize: out of bounds");
+  const first = buf[offset];
+  if (first < 253) return { value: first, offset: offset + 1 };
+  if (first === 253) {
+    if (offset + 3 > buf.length) throw new Error("CompactSize: truncated uint16");
+    const value2 = buf[offset + 1] | buf[offset + 2] << 8;
+    if (value2 < 253) throw new Error("CompactSize: non-canonical encoding");
+    return { value: value2, offset: offset + 3 };
+  }
+  if (first === 254) {
+    if (offset + 5 > buf.length) throw new Error("CompactSize: truncated uint32");
+    const value2 = (buf[offset + 1] | buf[offset + 2] << 8 | buf[offset + 3] << 16 | buf[offset + 4] << 24) >>> 0;
+    if (value2 < 65536) throw new Error("CompactSize: non-canonical encoding");
+    return { value: value2, offset: offset + 5 };
+  }
+  if (offset + 9 > buf.length) throw new Error("CompactSize: truncated uint64");
+  let value = 0n;
+  for (let i = 0; i < 8; i++) {
+    value |= BigInt(buf[offset + 1 + i]) << 8n * BigInt(i);
+  }
+  if (value < 0x100000000n) throw new Error("CompactSize: non-canonical encoding");
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error("CompactSize: value too large");
+  }
+  return { value: Number(value), offset: offset + 9 };
+}
+function serializeString(str) {
+  const strBytes = new TextEncoder().encode(str);
+  return concatBytes(writeCompactSize(strBytes.length), strBytes);
+}
+function serializeVector(data) {
+  return concatBytes(writeCompactSize(data.length), data);
+}
+function serializeInt64(value) {
+  if (!Number.isSafeInteger(value)) throw new Error("int64 must be a safe integer");
+  const buf = new Uint8Array(8);
+  const low = value >>> 0;
+  const high = Math.floor(value / 4294967296) >>> 0;
+  buf[0] = low & 255;
+  buf[1] = low >> 8 & 255;
+  buf[2] = low >> 16 & 255;
+  buf[3] = low >> 24 & 255;
+  buf[4] = high & 255;
+  buf[5] = high >> 8 & 255;
+  buf[6] = high >> 16 & 255;
+  buf[7] = high >> 24 & 255;
+  return buf;
+}
+function readVector(buf, offset, maxLength = Infinity) {
+  const { value: len, offset: afterLen } = readCompactSize(buf, offset);
+  if (len > maxLength) throw new Error("Vector: length exceeds limit");
+  if (afterLen + len > buf.length) throw new Error("Vector: truncated");
+  const data = buf.slice(afterLen, afterLen + len);
+  return { data, offset: afterLen + len };
+}
+function readString(buf, offset, maxLength = Infinity) {
+  const { data, offset: after } = readVector(buf, offset, maxLength);
+  return { value: new TextDecoder().decode(data), offset: after };
+}
+function readInt64(buf, offset) {
+  if (offset + 8 > buf.length) throw new Error("int64: truncated");
+  let value = 0n;
+  for (let i = 0; i < 8; i++) {
+    value |= BigInt(buf[offset + i]) << 8n * BigInt(i);
+  }
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error("int64: value too large");
+  }
+  return { value: Number(value), offset: offset + 8 };
+}
+
 // src/hash.js
 var import_sha256 = require("@noble/hashes/sha256");
 var import_ripemd160 = require("@noble/hashes/ripemd160");
@@ -174,25 +287,6 @@ function ripemd160(data) {
 }
 async function hash160(data) {
   return (0, import_ripemd160.ripemd160)((0, import_sha256.sha256)(data));
-}
-async function kdfSha256(sharedSecret, outputLen) {
-  const output = new Uint8Array(outputLen);
-  let offset = 0;
-  let counter = 1;
-  while (offset < outputLen) {
-    const counterBytes = new Uint8Array(4);
-    counterBytes[0] = counter >> 24 & 255;
-    counterBytes[1] = counter >> 16 & 255;
-    counterBytes[2] = counter >> 8 & 255;
-    counterBytes[3] = counter & 255;
-    const hash = (0, import_sha256.sha256)(concatBytes(sharedSecret, counterBytes));
-    const remaining = outputLen - offset;
-    const toCopy = Math.min(remaining, 32);
-    output.set(hash.slice(0, toCopy), offset);
-    offset += toCopy;
-    counter++;
-  }
-  return output;
 }
 
 // src/base58.js
@@ -417,6 +511,77 @@ function decodeStrictEcdsaAddress(address, network) {
   return { type: "ecdsa", payload, network: net, recipientId: "03" + bytesToHex(payload) };
 }
 
+// src/errors.js
+var DepinError = class extends Error {
+  constructor(message, code, cause) {
+    super(message);
+    this.name = new.target.name;
+    this.code = code;
+    if (cause !== void 0) this.cause = cause;
+  }
+};
+var DepinProtocolError = class extends DepinError {
+  constructor(message, cause) {
+    super(message, "DEPIN_PROTOCOL", cause);
+  }
+};
+var DepinReplyAuthenticationError = class extends DepinError {
+  constructor(message, cause) {
+    super(message, "DEPIN_REPLY_AUTH", cause);
+  }
+};
+var DepinReplyDecryptionError = class extends DepinError {
+  constructor(message, cause) {
+    super(message, "DEPIN_REPLY_DECRYPT", cause);
+  }
+};
+var PoolPinMismatchError = class extends DepinError {
+  constructor(message, cause) {
+    super(message, "DEPIN_PIN_MISMATCH", cause);
+  }
+};
+var DepinCapabilityError = class extends DepinError {
+  constructor(message, cause) {
+    super(message, "DEPIN_CAPABILITY", cause);
+  }
+};
+var DepinRpcError = class extends Error {
+  constructor(error, context) {
+    super(error.message || "DePIN RPC failed");
+    this.name = "DepinRpcError";
+    this.code = error.code;
+    this.data = error.data ?? {};
+    this.depinError = this.data.depin_error ?? null;
+    this.context = context;
+  }
+};
+
+// src/envelope-context.js
+var MAIN_GENESIS = "00000044d33c0c0ba019be5c0249730424a69cb4c222153322f68c6104484806";
+var TEST_GENESIS = "000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d";
+function expectedDepinNetwork(network, expectedNetworkHash) {
+  if (expectedNetworkHash !== void 0) {
+    if (!/^[0-9a-f]{64}$/.test(expectedNetworkHash)) throw new DepinProtocolError("Invalid expected genesis");
+    return expectedNetworkHash;
+  }
+  if (network === "regtest") throw new DepinProtocolError("regtest requires expectedNetworkHash");
+  return normalizeNetwork(network) === "mainnet" ? MAIN_GENESIS : TEST_GENESIS;
+}
+function transportContext(use, genesis) {
+  if (use !== "reply" && use !== "submit") throw new Error("Invalid transport context");
+  return (0, import_sha2563.sha256)(concatBytes(serializeString("Neurai/DePIN/" + use + "/v3"), hexToBytes(expectedDepinNetwork(void 0, genesis))));
+}
+function messageContext(fields, genesis) {
+  return (0, import_sha2563.sha256)(concatBytes(
+    serializeString("Neurai/DePIN/message/v3"),
+    hexToBytes(expectedDepinNetwork(void 0, genesis)),
+    serializeString(fields.token),
+    serializeString(fields.senderAddress),
+    serializeInt64(fields.timestamp),
+    Uint8Array.of(fields.messageTypeByte)
+  ));
+}
+
 // src/keys.js
 var import_secp256k1 = require("@noble/curves/secp256k1");
 function isWIF(str) {
@@ -495,117 +660,8 @@ function privateKeyMatchesPublicKey(privKeyBytes, pubKeyHexOrBytes) {
 // src/ecies.js
 var import_secp256k12 = require("@noble/curves/secp256k1");
 var import_aes = require("@noble/ciphers/aes");
-
-// src/serialize.js
-function writeCompactSize(value) {
-  if (!Number.isInteger(value) || value < 0) {
-    throw new Error("CompactSize must be a non-negative integer");
-  }
-  if (value < 253) {
-    return new Uint8Array([value]);
-  } else if (value <= 65535) {
-    const buf = new Uint8Array(3);
-    buf[0] = 253;
-    buf[1] = value & 255;
-    buf[2] = value >> 8 & 255;
-    return buf;
-  } else if (value <= 4294967295) {
-    const buf = new Uint8Array(5);
-    buf[0] = 254;
-    buf[1] = value & 255;
-    buf[2] = value >> 8 & 255;
-    buf[3] = value >> 16 & 255;
-    buf[4] = value >> 24 & 255;
-    return buf;
-  } else {
-    const buf = new Uint8Array(9);
-    buf[0] = 255;
-    const low = value >>> 0;
-    const high = Math.floor(value / 4294967296) >>> 0;
-    buf[1] = low & 255;
-    buf[2] = low >> 8 & 255;
-    buf[3] = low >> 16 & 255;
-    buf[4] = low >> 24 & 255;
-    buf[5] = high & 255;
-    buf[6] = high >> 8 & 255;
-    buf[7] = high >> 16 & 255;
-    buf[8] = high >> 24 & 255;
-    return buf;
-  }
-}
-function readCompactSize(buf, offset) {
-  if (offset >= buf.length) throw new Error("CompactSize: out of bounds");
-  const first = buf[offset];
-  if (first < 253) return { value: first, offset: offset + 1 };
-  if (first === 253) {
-    if (offset + 3 > buf.length) throw new Error("CompactSize: truncated uint16");
-    const value2 = buf[offset + 1] | buf[offset + 2] << 8;
-    if (value2 < 253) throw new Error("CompactSize: non-canonical encoding");
-    return { value: value2, offset: offset + 3 };
-  }
-  if (first === 254) {
-    if (offset + 5 > buf.length) throw new Error("CompactSize: truncated uint32");
-    const value2 = (buf[offset + 1] | buf[offset + 2] << 8 | buf[offset + 3] << 16 | buf[offset + 4] << 24) >>> 0;
-    if (value2 < 65536) throw new Error("CompactSize: non-canonical encoding");
-    return { value: value2, offset: offset + 5 };
-  }
-  if (offset + 9 > buf.length) throw new Error("CompactSize: truncated uint64");
-  let value = 0n;
-  for (let i = 0; i < 8; i++) {
-    value |= BigInt(buf[offset + 1 + i]) << 8n * BigInt(i);
-  }
-  if (value < 0x100000000n) throw new Error("CompactSize: non-canonical encoding");
-  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error("CompactSize: value too large");
-  }
-  return { value: Number(value), offset: offset + 9 };
-}
-function serializeString(str) {
-  const strBytes = new TextEncoder().encode(str);
-  return concatBytes(writeCompactSize(strBytes.length), strBytes);
-}
-function serializeVector(data) {
-  return concatBytes(writeCompactSize(data.length), data);
-}
-function serializeInt64(value) {
-  if (!Number.isSafeInteger(value)) throw new Error("int64 must be a safe integer");
-  const buf = new Uint8Array(8);
-  const low = value >>> 0;
-  const high = Math.floor(value / 4294967296) >>> 0;
-  buf[0] = low & 255;
-  buf[1] = low >> 8 & 255;
-  buf[2] = low >> 16 & 255;
-  buf[3] = low >> 24 & 255;
-  buf[4] = high & 255;
-  buf[5] = high >> 8 & 255;
-  buf[6] = high >> 16 & 255;
-  buf[7] = high >> 24 & 255;
-  return buf;
-}
-function readVector(buf, offset, maxLength = Infinity) {
-  const { value: len, offset: afterLen } = readCompactSize(buf, offset);
-  if (len > maxLength) throw new Error("Vector: length exceeds limit");
-  if (afterLen + len > buf.length) throw new Error("Vector: truncated");
-  const data = buf.slice(afterLen, afterLen + len);
-  return { data, offset: afterLen + len };
-}
-function readString(buf, offset, maxLength = Infinity) {
-  const { data, offset: after } = readVector(buf, offset, maxLength);
-  return { value: new TextDecoder().decode(data), offset: after };
-}
-function readInt64(buf, offset) {
-  if (offset + 8 > buf.length) throw new Error("int64: truncated");
-  let value = 0n;
-  for (let i = 0; i < 8; i++) {
-    value |= BigInt(buf[offset + i]) << 8n * BigInt(i);
-  }
-  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error("int64: value too large");
-  }
-  return { value: Number(value), offset: offset + 8 };
-}
-
-// src/ecies.js
+var import_hkdf = require("@noble/hashes/hkdf");
+var import_sha2564 = require("@noble/hashes/sha256");
 var _rng = null;
 function _setDepinTestRng(fn) {
   _rng = typeof fn === "function" ? fn : null;
@@ -622,19 +678,30 @@ function randomBytes(length) {
   crypto.getRandomValues(bytes);
   return bytes;
 }
-async function aes256GcmEncrypt(plaintext, key, nonce) {
+async function aes256GcmEncrypt(plaintext, key, nonce, aad) {
   if (key.length !== 32) throw new Error("Key must be 32 bytes");
   if (nonce.length !== 12) throw new Error("Nonce must be 12 bytes");
-  const out = (0, import_aes.gcm)(key, nonce).encrypt(plaintext);
+  const out = (0, import_aes.gcm)(key, nonce, aad).encrypt(plaintext);
   return { ciphertext: out.slice(0, -16), tag: out.slice(-16) };
 }
-async function aes256GcmDecrypt(ciphertext, key, nonce, tag) {
+async function aes256GcmDecrypt(ciphertext, key, nonce, tag, aad) {
   if (key.length !== 32) throw new Error("Key must be 32 bytes");
   if (nonce.length !== 12) throw new Error("Nonce must be 12 bytes");
   if (tag.length !== 16) throw new Error("Tag must be 16 bytes");
-  return (0, import_aes.gcm)(key, nonce).decrypt(concatBytes(ciphertext, tag));
+  return (0, import_aes.gcm)(key, nonce, aad).decrypt(concatBytes(ciphertext, tag));
 }
-async function eciesEncrypt(plaintext, recipientPubKeys) {
+function requireContext(context) {
+  if (!(context instanceof Uint8Array) || context.length !== 32) throw new Error("A 32-byte envelope context is required");
+}
+function keyCommitment(context, key) {
+  return (0, import_sha2564.sha256)(concatBytes(serializeString("Neurai/DePIN/commit/v3"), context, key));
+}
+function wrapKey(secret, context, ephemeralPubKey, id) {
+  const info = concatBytes(serializeString("Neurai/DePIN/wrap/v3"), serializeVector(ephemeralPubKey), serializeVector(recipientWireId(id)));
+  return (0, import_hkdf.hkdf)(import_sha2564.sha256, secret, context, info, 32);
+}
+async function eciesEncrypt(plaintext, recipientPubKeys, context) {
+  requireContext(context);
   let ephemeralPrivKey;
   for (let attempt = 0; attempt < 128; attempt++) {
     ephemeralPrivKey = randomBytes(32);
@@ -646,9 +713,10 @@ async function eciesEncrypt(plaintext, recipientPubKeys) {
   if (!Array.isArray(recipientPubKeys) || recipientPubKeys.length < 1 || recipientPubKeys.length > 50)
     throw new Error("Invalid ECIES recipient count");
   const ephemeralPubKey = import_secp256k12.secp256k1.getPublicKey(ephemeralPrivKey, true);
-  const aesKey = await kdfSha256(ephemeralPrivKey, 32);
+  const aesKey = randomBytes(32);
+  const commitment = keyCommitment(context, aesKey);
   const nonce = randomBytes(12);
-  const { ciphertext, tag } = await aes256GcmEncrypt(plaintext, aesKey, nonce);
+  const { ciphertext, tag } = await aes256GcmEncrypt(plaintext, aesKey, nonce, context);
   const payload = concatBytes(nonce, ciphertext, tag);
   const recipientKeys = /* @__PURE__ */ new Map();
   for (const recipientPubKey of recipientPubKeys) {
@@ -662,7 +730,7 @@ async function eciesEncrypt(plaintext, recipientPubKeys) {
     }
     const sharedPointCompressed = import_secp256k12.secp256k1.getSharedSecret(ephemeralPrivKey, keyBytes, true);
     const sharedSecret = await sha256(sharedPointCompressed);
-    const encKey = await kdfSha256(sharedSecret, 32);
+    const encKey = wrapKey(sharedSecret, context, ephemeralPubKey, recipientId);
     const recipientNonce = randomBytes(12);
     const { ciphertext: encryptedAESKey, tag: recipientTag } = await aes256GcmEncrypt(aesKey, encKey, recipientNonce);
     const recipientPackage = concatBytes(recipientNonce, encryptedAESKey, recipientTag);
@@ -672,23 +740,23 @@ async function eciesEncrypt(plaintext, recipientPubKeys) {
     }
     recipientKeys.set(keyHashHex, recipientPackage);
   }
-  return { ephemeralPubKey, encryptedPayload: payload, recipientKeys };
+  return { version: 3, commitment, ephemeralPubKey, encryptedPayload: payload, recipientKeys };
 }
 function compareUint160(a, b) {
   for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
   return a.length - b.length;
 }
-function recipientWireId(id, version) {
-  if (/^[0-9a-f]{40}$/.test(id)) return hexToBytes((version === 2 ? "00" : "") + id);
-  if (version === 2 && /^03[0-9a-f]{64}$/.test(id)) return hexToBytes(id);
+function recipientWireId(id) {
+  if (/^[0-9a-f]{40}$/.test(id)) return hexToBytes("00" + id);
+  if (/^03[0-9a-f]{64}$/.test(id)) return hexToBytes(id);
   throw new Error("Invalid typed recipient id");
 }
 function serializeEciesMessage(msg) {
-  const version = [...msg.recipientKeys.keys()].some((id) => id.length === 66) ? 2 : 1;
-  const entries = [...msg.recipientKeys].map(([id, pkg]) => ({ id: recipientWireId(id, version), pkg }));
+  if (msg.commitment?.length !== 32) throw new Error("Invalid key commitment");
+  const entries = [...msg.recipientKeys].map(([id, pkg]) => ({ id: recipientWireId(id), pkg }));
   entries.sort((a, b) => compareUint160(a.id, b.id));
-  const parts = version === 2 ? [new Uint8Array([0, 2])] : [];
-  parts.push(serializeVector(msg.ephemeralPubKey), serializeVector(msg.encryptedPayload), writeCompactSize(entries.length));
+  const parts = [Uint8Array.of(0, 3)];
+  parts.push(serializeVector(msg.ephemeralPubKey), msg.commitment, serializeVector(msg.encryptedPayload), writeCompactSize(entries.length));
   for (const { id, pkg } of entries) {
     parts.push(id, serializeVector(pkg));
   }
@@ -699,21 +767,20 @@ function serializeEciesMessage(msg) {
 function deserializeEciesMessage(serialized, options = {}) {
   const maxPlaintext = options.maxPlaintext ?? 4 * 1024 * 1024;
   const maxRecipients = options.maxRecipients ?? 50;
-  const maxBytes = options.maxBytes ?? 82 + maxPlaintext + 94 * maxRecipients;
-  if (!Number.isInteger(maxPlaintext) || maxPlaintext < 1 || maxPlaintext > 4 * 1024 * 1024 || !Number.isInteger(maxRecipients) || maxRecipients < 1 || maxRecipients > 50 || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 82 + 4 * 1024 * 1024 + 94 * 50)
+  const maxBytes = options.maxBytes ?? 114 + maxPlaintext + 94 * maxRecipients;
+  if (!Number.isInteger(maxPlaintext) || maxPlaintext < 1 || maxPlaintext > 4 * 1024 * 1024 || !Number.isInteger(maxRecipients) || maxRecipients < 1 || maxRecipients > 50 || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 114 + 4 * 1024 * 1024 + 94 * 50)
     throw new Error("Invalid ECIES parser limits");
   if (!(serialized instanceof Uint8Array) || serialized.length > maxBytes) throw new Error("Invalid ECIES wire budget");
   if (options.allowTrailing) throw new Error("Trailing ECIES bytes are not permitted");
-  let offset = 0, version = 1;
-  if (serialized[0] === 0) {
-    if (serialized[1] !== 2) throw new Error("Unsupported ECIES version");
-    version = 2;
-    offset = 2;
-  }
+  if (serialized[0] !== 0 || serialized[1] !== 3) throw new Error("Unsupported ECIES version");
+  let offset = 2;
   const ephem = readVector(serialized, offset, 33);
   offset = ephem.offset;
   if (ephem.data.length !== 33) throw new Error("ECIES ephemeral key must be compressed");
   parsePublicKey(ephem.data);
+  const commitment = serialized.slice(offset, offset + 32);
+  if (commitment.length !== 32) throw new Error("Truncated key commitment");
+  offset += 32;
   const payload = readVector(serialized, offset, maxPlaintext + 28);
   offset = payload.offset;
   if (payload.data.length < 29) throw new Error("ECIES payload is empty or truncated");
@@ -721,10 +788,10 @@ function deserializeEciesMessage(serialized, options = {}) {
   offset = count.offset;
   if (count.value < 1 || count.value > maxRecipients) throw new Error("Invalid ECIES recipient count");
   const recipientKeys = /* @__PURE__ */ new Map();
-  let previous = null, hasStrict = false;
+  let previous = null;
   for (let i = 0; i < count.value; i++) {
     const start = offset;
-    const type = version === 2 ? serialized[offset++] : 0;
+    const type = serialized[offset++];
     if (type !== 0 && type !== 3) throw new Error("Unknown ECIES recipient type");
     const length = type === 3 ? 32 : 20;
     if (offset + length > serialized.length) throw new Error("Truncated ECIES recipient id");
@@ -736,14 +803,13 @@ function deserializeEciesMessage(serialized, options = {}) {
     const pkg = readVector(serialized, offset, 60);
     offset = pkg.offset;
     if (pkg.data.length !== 60) throw new Error("ECIES wrapped key must be 60 bytes");
-    hasStrict ||= type === 3;
     recipientKeys.set((type === 3 ? "03" : "") + bytesToHex(payloadId), pkg.data);
   }
-  if (version === 2 && !hasStrict) throw new Error("Noncanonical Legacy-only ECIES v2");
   if (offset !== serialized.length) throw new Error("ECIES trailing bytes");
-  return { version, ephemeralPubKey: ephem.data, encryptedPayload: payload.data, recipientKeys };
+  return { version: 3, commitment, ephemeralPubKey: ephem.data, encryptedPayload: payload.data, recipientKeys };
 }
-async function eciesDecrypt(msg, privKeyBytes, address) {
+async function eciesDecrypt(msg, privKeyBytes, context, address) {
+  requireContext(context);
   const forms = derivePublicKeyForms(privKeyBytes);
   let candidateIds = [
     bytesToHex(await hash160(forms.compressed)),
@@ -756,39 +822,19 @@ async function eciesDecrypt(msg, privKeyBytes, address) {
     if (!await pubKeyMatchesAddress(form, address)) throw new Error("Decryption key does not match identity address");
     candidateIds = [decoded.recipientId];
   }
-  const packages = [];
-  for (const id of candidateIds) {
-    const pkg = msg.recipientKeys.get(id);
-    if (pkg) packages.push(pkg);
-  }
-  if (packages.length === 0) return null;
+  const id = candidateIds.find((candidate) => msg.recipientKeys.has(candidate));
+  return decryptForRecipientId(msg, privKeyBytes, context, id);
+}
+async function decryptForRecipientId(msg, privKeyBytes, context, id) {
+  requireContext(context);
+  if (!msg.recipientKeys.has(id)) return null;
+  const pkg = msg.recipientKeys.get(id);
+  const shared = await sha256(import_secp256k12.secp256k1.getSharedSecret(privKeyBytes, msg.ephemeralPubKey, true));
+  const wrappingKey = wrapKey(shared, context, msg.ephemeralPubKey, id);
+  const key = await aes256GcmDecrypt(pkg.slice(12, -16), wrappingKey, pkg.slice(0, 12), pkg.slice(-16));
+  if (!timingSafeEqual(keyCommitment(context, key), msg.commitment)) throw new Error("Envelope key commitment mismatch");
   const payload = msg.encryptedPayload;
-  if (payload.length < 12 + 1 + 16) return null;
-  const payloadNonce = payload.slice(0, 12);
-  const ciphertext = payload.slice(12, payload.length - 16);
-  const payloadTag = payload.slice(payload.length - 16);
-  const sharedPointCompressed = import_secp256k12.secp256k1.getSharedSecret(privKeyBytes, msg.ephemeralPubKey, true);
-  const sharedSecret = await sha256(sharedPointCompressed);
-  const encKey = await kdfSha256(sharedSecret, 32);
-  for (const recipientPackage of packages) {
-    if (recipientPackage.length < 12 + 32 + 16) continue;
-    const recipientNonce = recipientPackage.slice(0, 12);
-    const encryptedAESKey = recipientPackage.slice(12, recipientPackage.length - 16);
-    const recipientTag = recipientPackage.slice(recipientPackage.length - 16);
-    let aesKey;
-    try {
-      aesKey = await aes256GcmDecrypt(encryptedAESKey, encKey, recipientNonce, recipientTag);
-    } catch {
-      continue;
-    }
-    if (aesKey.length !== 32) continue;
-    try {
-      return await aes256GcmDecrypt(ciphertext, aesKey, payloadNonce, payloadTag);
-    } catch {
-      continue;
-    }
-  }
-  return null;
+  return aes256GcmDecrypt(payload.slice(12, -16), key, payload.slice(0, 12), payload.slice(-16), context);
 }
 
 // src/message.js
@@ -797,9 +843,9 @@ var import_secp256k13 = require("@noble/curves/secp256k1");
 // src/scope.js
 var DEPIN_ROOT_RE = /^&[A-Z0-9._]{3,}$/;
 var DEPIN_SUB_RE = /^&[A-Z0-9._]+\/[A-Z0-9._/]+$/;
-var MAX_DEPIN_TOKEN_LENGTH = 121;
+var MAX_DEPIN_TOKEN_LENGTH = 120;
 function validateDepinSectionToken(token, options = {}) {
-  const { maxLength = MAX_DEPIN_TOKEN_LENGTH } = options;
+  const maxLength = Number.isFinite(options.maxLength) ? Math.min(options.maxLength, MAX_DEPIN_TOKEN_LENGTH) : MAX_DEPIN_TOKEN_LENGTH;
   if (typeof token !== "string" || token.length === 0) {
     return { valid: false, error: "Token is required", parts: null };
   }
@@ -830,7 +876,10 @@ function isDepinTokenInScope(messageToken, requestedRootOrSection) {
   const msg = validateDepinSectionToken(messageToken);
   const scope = validateDepinSectionToken(requestedRootOrSection);
   if (!msg.valid || !scope.valid) return false;
-  return messageToken === requestedRootOrSection || messageToken.startsWith(requestedRootOrSection + "/");
+  return matchesDepinSection(messageToken, requestedRootOrSection);
+}
+function matchesDepinSection(token, scope) {
+  return typeof scope === "string" && scope.length > 0 && (token === scope || token.startsWith(scope + "/"));
 }
 function getDepinTokenAncestors(token, stopAt) {
   const v = validateDepinSectionToken(token);
@@ -881,13 +930,17 @@ function buildPreimageBytes({ token, senderAddress, timestamp, messageTypeByte, 
     serializeVector(encryptedPayload)
   );
 }
-async function computeDepinMessageHashBytes(fields) {
-  return doubleSha256(buildPreimageBytes(fields));
+async function computeDepinMessageHashBytes(fields, options) {
+  const context = messageContext(fields, expectedDepinNetwork(options.network, options.expectedNetworkHash));
+  return doubleSha256(concatBytes(context, serializeVector(fields.encryptedPayload)));
+}
+function assertBuildToken(token) {
+  if (!token) throw new Error("Token is required");
+  const check = validateDepinSectionToken(token);
+  if (!check.valid) throw new Error("Invalid DePIN token: " + check.error);
 }
 async function prepareBuildInputs(params) {
-  if (!params.token) throw new Error("Token is required");
-  const tokenCheck = validateDepinSectionToken(params.token);
-  if (!tokenCheck.valid) throw new Error("Invalid DePIN token: " + tokenCheck.error);
+  assertBuildToken(params.token);
   if (!params.senderAddress) throw new Error("Sender address is required");
   if (!params.senderPubKey) throw new Error("Sender public key is required");
   const senderKey = parsePublicKey(params.senderPubKey);
@@ -940,7 +993,11 @@ async function buildDepinMessage(params) {
     throw new Error("privateKey does not correspond to senderPubKey; Core would reject the signature");
   }
   const messageBytes = new TextEncoder().encode(params.message);
-  const eciesMsg = await eciesEncrypt(messageBytes, recipientKeyBytes);
+  const eciesMsg = await eciesEncrypt(
+    messageBytes,
+    recipientKeyBytes,
+    messageContext({ ...params, messageTypeByte: messageType.byte }, expectedDepinNetwork(params.network, params.expectedNetworkHash))
+  );
   const encryptedPayload = serializeEciesMessage(eciesMsg);
   const fields = {
     token: params.token,
@@ -949,7 +1006,7 @@ async function buildDepinMessage(params) {
     messageTypeByte: messageType.byte,
     encryptedPayload
   };
-  const messageHashBytes = await computeDepinMessageHashBytes(fields);
+  const messageHashBytes = await computeDepinMessageHashBytes(fields, params);
   const messageHash = bytesToHex(messageHashBytes.slice().reverse());
   const signature = import_secp256k13.secp256k1.sign(messageHashBytes, privateKey).toDERRawBytes();
   const serialized = concatBytes(buildPreimageBytes(fields), serializeVector(signature));
@@ -965,7 +1022,11 @@ async function buildDepinMessage(params) {
 async function buildDepinPreimage(params) {
   const { messageType, recipientKeyBytes } = await prepareBuildInputs(params);
   const messageBytes = new TextEncoder().encode(params.message);
-  const eciesMsg = await eciesEncrypt(messageBytes, recipientKeyBytes);
+  const eciesMsg = await eciesEncrypt(
+    messageBytes,
+    recipientKeyBytes,
+    messageContext({ ...params, messageTypeByte: messageType.byte }, expectedDepinNetwork(params.network, params.expectedNetworkHash))
+  );
   const encryptedPayload = serializeEciesMessage(eciesMsg);
   const fields = {
     token: params.token,
@@ -974,7 +1035,7 @@ async function buildDepinPreimage(params) {
     messageTypeByte: messageType.byte,
     encryptedPayload
   };
-  const messageDigest = await computeDepinMessageHashBytes(fields);
+  const messageDigest = await computeDepinMessageHashBytes(fields, params);
   return {
     encryptedPayloadHex: bytesToHex(encryptedPayload),
     messageDigest: messageDigest.slice(),
@@ -986,7 +1047,7 @@ async function buildDepinPreimage(params) {
   };
 }
 async function assembleDepinMessage(params, signatureHexOrBytes) {
-  if (!params.token) throw new Error("Token is required");
+  assertBuildToken(params.token);
   if (!params.senderAddress) throw new Error("Sender address is required");
   if (!params.encryptedPayloadHex) throw new Error("encryptedPayloadHex is required");
   const messageType = normalizeMessageType(params.messageType);
@@ -1021,7 +1082,7 @@ async function assembleDepinMessage(params, signatureHexOrBytes) {
     messageTypeByte: messageType.byte,
     encryptedPayload
   };
-  const messageHashBytes = await computeDepinMessageHashBytes(fields);
+  const messageHashBytes = await computeDepinMessageHashBytes(fields, params);
   const messageHash = bytesToHex(messageHashBytes.slice().reverse());
   const serialized = concatBytes(buildPreimageBytes(fields), serializeVector(signature));
   return {
@@ -1033,7 +1094,7 @@ async function assembleDepinMessage(params, signatureHexOrBytes) {
   };
 }
 async function parseDepinMessage(hexOrBytes, options = {}) {
-  const { maxPayloadBytes = 82 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS } = options;
+  const { maxPayloadBytes = 114 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS } = options;
   let bytes;
   if (hexOrBytes instanceof Uint8Array) {
     bytes = hexOrBytes;
@@ -1068,7 +1129,8 @@ async function parseDepinMessage(hexOrBytes, options = {}) {
     messageTypeByte,
     encryptedPayload: payloadRes.data
   };
-  const hashBytes = await computeDepinMessageHashBytes(fields);
+  deserializeEciesMessage(payloadRes.data, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+  const hashBytes = await computeDepinMessageHashBytes(fields, options);
   return {
     token: fields.token,
     senderAddress: fields.senderAddress,
@@ -1139,7 +1201,7 @@ async function verifyDepinReceivedMessage(message, options = {}) {
       reason: e.message
     };
   }
-  const hashBytes = await computeDepinMessageHashBytes(norm);
+  const hashBytes = await computeDepinMessageHashBytes(norm, options);
   const hash = bytesToHex(hashBytes.slice().reverse());
   const result = { signatureValid: false, authentication: "invalid", hash, senderPubKey: null, reason: null };
   if (norm.claimedHash && norm.claimedHash !== hash) {
@@ -1164,7 +1226,11 @@ async function verifyDepinReceivedMessage(message, options = {}) {
     result.reason = "signature is not valid DER";
     return result;
   }
-  let suppliedKey = senderPubKey;
+  if ("sender_pubkey_hex" in message && (typeof message.sender_pubkey_hex !== "string" || !message.sender_pubkey_hex)) {
+    result.reason = "invalid sender_pubkey_hex";
+    return result;
+  }
+  let suppliedKey = message.sender_pubkey_hex ?? senderPubKey;
   if (!suppliedKey && typeof resolveSenderPubKey === "function") {
     suppliedKey = await resolveSenderPubKey(norm.senderAddress);
   }
@@ -1210,25 +1276,58 @@ async function verifyDepinReceivedMessage(message, options = {}) {
   return result;
 }
 
+// src/json.js
+var import_lossless_json = require("lossless-json");
+function assertNoDuplicateJsonKeys(text2) {
+  const stack = [];
+  for (let i = 0; i < text2.length; i++) {
+    const ch = text2[i];
+    if (ch === '"') {
+      const start = i++;
+      while (i < text2.length && text2[i] !== '"') {
+        if (text2[i] === "\\") i++;
+        i++;
+      }
+      if (i >= text2.length) throw new SyntaxError("Unterminated JSON string");
+      const top = stack[stack.length - 1];
+      if (top?.keys && top.expectKey) {
+        const key = JSON.parse(text2.slice(start, i + 1));
+        if (top.keys.has(key)) throw new SyntaxError("Duplicate JSON key");
+        top.keys.add(key);
+        top.expectKey = false;
+      }
+    } else if (ch === "{" || ch === "[") {
+      if (stack.length >= 128) throw new SyntaxError("JSON nesting limit exceeded");
+      stack.push(ch === "{" ? { keys: /* @__PURE__ */ new Set(), expectKey: true, close: "}" } : { close: "]" });
+    } else if (ch === "}" || ch === "]") {
+      if (stack.pop()?.close !== ch) throw new SyntaxError("Invalid JSON nesting");
+    } else if (ch === "," && stack[stack.length - 1]?.keys) stack[stack.length - 1].expectKey = true;
+  }
+}
+function parseDepinJson(text2) {
+  assertNoDuplicateJsonKeys(text2);
+  return (0, import_lossless_json.parse)(text2, null, (token) => /^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token)) ? BigInt(token) : Number(token));
+}
+
 // src/receive.js
 var DEFAULT_LIMITS = {
   maxMessages: DEPIN_RECEIVE_MAX_LIMIT,
-  maxPayloadBytes: 82 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS
+  maxPayloadBytes: 114 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS
 };
-async function decryptDepinReceiveEncryptedPayload(encryptedPayloadHex, recipientPrivateKey) {
+async function decryptDepinReceiveEncryptedPayload(encryptedPayloadHex, recipientPrivateKey, context) {
   const normalized = normalizeHex(encryptedPayloadHex);
   if (!normalized) throw new Error("Invalid encryptedPayloadHex");
   const msg = deserializeEciesMessage(hexToBytes(normalized));
   const privKeyBytes = await normalizePrivateKeyTo32Bytes(recipientPrivateKey);
-  const plaintextBytes = await eciesDecrypt(msg, privKeyBytes);
+  const plaintextBytes = await eciesDecrypt(msg, privKeyBytes, context);
   if (plaintextBytes === null) return null;
   return new TextDecoder().decode(plaintextBytes);
 }
-async function decryptDepinReceivedMessage(message, privateKey) {
+async function decryptDepinReceivedMessage(message, privateKey, options) {
   const norm = normalizeReceivedMessage(message);
   const privKeyBytes = await normalizePrivateKeyTo32Bytes(privateKey);
   const ecies = deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
-  const plaintextBytes = await eciesDecrypt(ecies, privKeyBytes);
+  const plaintextBytes = await eciesDecrypt(ecies, privKeyBytes, messageContext(norm, expectedDepinNetwork(options.network, options.expectedNetworkHash)));
   return {
     plaintext: plaintextBytes === null ? null : new TextDecoder().decode(plaintextBytes)
   };
@@ -1275,11 +1374,18 @@ async function validateAndDecryptDepinMessage(message, options = {}) {
     result.reason = "encrypted payload exceeds limit of " + effLimits.maxPayloadBytes + " bytes";
     return result;
   }
-  if (requestedToken !== null && !isDepinTokenInScope(norm.token, requestedToken)) {
+  if (requestedToken !== null && !matchesDepinSection(norm.token, requestedToken)) {
     result.reason = "message token '" + norm.token + "' is outside requested scope '" + requestedToken + "'";
     return result;
   }
+  try {
+    deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+  } catch (error) {
+    result.reason = error.message;
+    return result;
+  }
   const verification = await verifyDepinReceivedMessage(message, {
+    expectedNetworkHash: options.expectedNetworkHash,
     network,
     senderPubKey,
     resolveSenderPubKey
@@ -1298,36 +1404,35 @@ async function validateAndDecryptDepinMessage(message, options = {}) {
     return result;
   }
   result.ok = true;
-  if (privateKey !== null) {
-    try {
-      const ecies = deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
-      const privKeyBytes = await normalizePrivateKeyTo32Bytes(privateKey);
-      const plaintextBytes = await eciesDecrypt(ecies, privKeyBytes);
-      if (plaintextBytes !== null) {
-        result.plaintext = new TextDecoder().decode(plaintextBytes);
-      }
-    } catch (e) {
-      result.ok = false;
-      result.reason = "encrypted payload is malformed: " + e.message;
-      return result;
-    }
-  } else if (openPayload !== null) {
-    if (typeof openPayload !== "function") {
+  if (privateKey !== null || openPayload !== null) {
+    if (privateKey === null && typeof openPayload !== "function") {
       throw new Error("options.openPayload must be a function");
     }
+    let envelope;
     try {
-      deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+      envelope = deserializeEciesMessage(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
     } catch (e) {
       result.ok = false;
       result.reason = "encrypted payload is malformed: " + e.message;
       return result;
     }
+    let ctx, key;
     try {
-      const out = await openPayload(norm.encryptedPayload);
+      ctx = messageContext(norm, expectedDepinNetwork(network, options.expectedNetworkHash));
+      key = privateKey === null ? null : await normalizePrivateKeyTo32Bytes(privateKey);
+    } catch (e) {
+      result.ok = false;
+      result.reason = "Invalid decryption parameters: " + e.message;
+      return result;
+    }
+    try {
+      const out = key === null ? await openPayload(norm.encryptedPayload, ctx) : await eciesDecrypt(envelope, key, ctx);
       if (out !== null && out !== void 0) {
         result.plaintext = typeof out === "string" ? out : new TextDecoder().decode(out);
       }
     } catch {
+      result.ok = false;
+      result.reason = "Envelope authentication failed";
     }
   }
   return result;
@@ -1341,12 +1446,12 @@ async function decodeDepinReceiveResponse(rpcResult, options = {}) {
     if (!privateKey) {
       throw new Error("privateKey is required to unwrap an { encrypted } response");
     }
-    const plaintext = await decryptDepinReceiveEncryptedPayload(payload.encrypted, privateKey);
+    const plaintext = await decryptDepinReceiveEncryptedPayload(payload.encrypted, privateKey, transportContext("reply", expectedDepinNetwork(options.network, options.expectedNetworkHash)));
     if (plaintext === null) {
       throw new Error("Could not decrypt { encrypted } response with the provided key");
     }
     try {
-      payload = JSON.parse(plaintext);
+      payload = parseDepinJson(plaintext);
     } catch {
       throw new Error("Decrypted response wrapper is not valid JSON");
     }
@@ -1394,7 +1499,7 @@ async function decodeDepinReceiveResponse(rpcResult, options = {}) {
   }
   return { messages, hasMore, wasEncrypted, nextChallenge, nextExpiresIn };
 }
-async function wrapMessageForServer(messageHex, serverPubKeyHex, senderAddress) {
+async function wrapMessageForServer(messageHex, serverPubKeyHex, senderAddress, genesis) {
   if (!messageHex || !serverPubKeyHex || !senderAddress) {
     throw new Error("messageHex, serverPubKeyHex, and senderAddress are required");
   }
@@ -1407,7 +1512,7 @@ async function wrapMessageForServer(messageHex, serverPubKeyHex, senderAddress) 
     throw new Error("Invalid serverPubKeyHex: " + e.message);
   }
   const messageBytes = new TextEncoder().encode(normalizedMsg);
-  const eciesMsg = await eciesEncrypt(messageBytes, [serverPubKey]);
+  const eciesMsg = await eciesEncrypt(messageBytes, [serverPubKey], transportContext("submit", genesis));
   return {
     sender: senderAddress,
     encrypted: bytesToHex(serializeEciesMessage(eciesMsg))
@@ -1421,63 +1526,18 @@ async function unwrapMessageFromServer(encryptedHex, recipientPrivateKeyWifOrHex
   if (isWIF(privKeyHex)) {
     privKeyHex = await wifToHex(privKeyHex);
   }
-  const decrypted = await decryptDepinReceiveEncryptedPayload(encryptedHex, privKeyHex);
+  const decrypted = await decryptDepinReceiveEncryptedPayload(encryptedHex, privKeyHex, transportContext("reply", expectedDepinNetwork(options.network, options.expectedNetworkHash)));
   if (decrypted === null || !options.parseJson) return decrypted;
   try {
-    return JSON.parse(decrypted);
+    return parseDepinJson(decrypted);
   } catch {
     throw new Error("Decrypted server response is not valid JSON");
   }
 }
 
-// src/errors.js
-var DepinError = class extends Error {
-  constructor(message, code, cause) {
-    super(message);
-    this.name = new.target.name;
-    this.code = code;
-    if (cause !== void 0) this.cause = cause;
-  }
-};
-var DepinProtocolError = class extends DepinError {
-  constructor(message, cause) {
-    super(message, "DEPIN_PROTOCOL", cause);
-  }
-};
-var DepinReplyAuthenticationError = class extends DepinError {
-  constructor(message, cause) {
-    super(message, "DEPIN_REPLY_AUTH", cause);
-  }
-};
-var DepinReplyDecryptionError = class extends DepinError {
-  constructor(message, cause) {
-    super(message, "DEPIN_REPLY_DECRYPT", cause);
-  }
-};
-var PoolPinMismatchError = class extends DepinError {
-  constructor(message, cause) {
-    super(message, "DEPIN_PIN_MISMATCH", cause);
-  }
-};
-var DepinCapabilityError = class extends DepinError {
-  constructor(message, cause) {
-    super(message, "DEPIN_CAPABILITY", cause);
-  }
-};
-var DepinRpcError = class extends Error {
-  constructor(error, context) {
-    super(error.message || "DePIN RPC failed");
-    this.name = "DepinRpcError";
-    this.code = error.code;
-    this.data = error.data ?? {};
-    this.depinError = this.data.depin_error ?? null;
-    this.context = context;
-  }
-};
-
 // src/signmessage.js
 var import_secp256k14 = require("@noble/curves/secp256k1");
-var import_sha2563 = require("@noble/hashes/sha256");
+var import_sha2565 = require("@noble/hashes/sha256");
 var NEURAI_MESSAGE_MAGIC = "Neurai Signed Message:\n";
 var WIF_PREFIX = { mainnet: 128, test: 239 };
 var B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1543,7 +1603,7 @@ function decodeWIF(wif) {
   if (decoded.length < 37) throw new DepinProtocolError("Invalid WIF: too short");
   const payload = decoded.slice(0, -4);
   const checksum = decoded.slice(-4);
-  const hash = (0, import_sha2563.sha256)((0, import_sha2563.sha256)(payload));
+  const hash = (0, import_sha2565.sha256)((0, import_sha2565.sha256)(payload));
   for (let i = 0; i < 4; i++) {
     if (checksum[i] !== hash[i]) {
       throw new DepinProtocolError("Invalid WIF: checksum mismatch");
@@ -1576,11 +1636,11 @@ function neuraiSignedMessageHash(message, address) {
     throw new DepinProtocolError("Message to hash must be a string");
   }
   const data = concatBytes(serializeString(NEURAI_MESSAGE_MAGIC), serializeString(message));
-  const original = (0, import_sha2563.sha256)((0, import_sha2563.sha256)(data));
+  const original = (0, import_sha2565.sha256)((0, import_sha2565.sha256)(data));
   if (address && /^(nq|tnq)1/.test(address)) {
     const { payload } = decodeStrictEcdsaAddress(address);
-    return (0, import_sha2563.sha256)(
-      (0, import_sha2563.sha256)(concatBytes(serializeString("Neurai Strict AuthScript Message"), new Uint8Array([3]), payload, original))
+    return (0, import_sha2565.sha256)(
+      (0, import_sha2565.sha256)(concatBytes(serializeString("Neurai Strict AuthScript Message"), new Uint8Array([3]), payload, original))
     );
   }
   return original;
@@ -1643,40 +1703,11 @@ function verifyRecoverableMessage(message, signatureBase64, expectedPublicKey, a
 }
 
 // src/depin-reply.js
-var import_sha2565 = require("@noble/hashes/sha256");
-var import_lossless_json = require("lossless-json");
-
-// src/json.js
-function assertNoDuplicateJsonKeys(text2) {
-  const stack = [];
-  for (let i = 0; i < text2.length; i++) {
-    const ch = text2[i];
-    if (ch === '"') {
-      const start = i++;
-      while (i < text2.length && text2[i] !== '"') {
-        if (text2[i] === "\\") i++;
-        i++;
-      }
-      if (i >= text2.length) throw new SyntaxError("Unterminated JSON string");
-      const top = stack[stack.length - 1];
-      if (top?.keys && top.expectKey) {
-        const key = JSON.parse(text2.slice(start, i + 1));
-        if (top.keys.has(key)) throw new SyntaxError("Duplicate JSON key");
-        top.keys.add(key);
-        top.expectKey = false;
-      }
-    } else if (ch === "{" || ch === "[") {
-      if (stack.length >= 128) throw new SyntaxError("JSON nesting limit exceeded");
-      stack.push(ch === "{" ? { keys: /* @__PURE__ */ new Set(), expectKey: true, close: "}" } : { close: "]" });
-    } else if (ch === "}" || ch === "]") {
-      if (stack.pop()?.close !== ch) throw new SyntaxError("Invalid JSON nesting");
-    } else if (ch === "," && stack[stack.length - 1]?.keys) stack[stack.length - 1].expectKey = true;
-  }
-}
+var import_sha2567 = require("@noble/hashes/sha256");
 
 // src/rpc-codec.js
-var import_sha2564 = require("@noble/hashes/sha256");
-var DEPIN_RPC_PROTOCOL = 5;
+var import_sha2566 = require("@noble/hashes/sha256");
+var DEPIN_RPC_PROTOCOL = 6;
 var ZERO = "00".repeat(32);
 var MAX_I64 = (1n << 63n) - 1n;
 function fail(message) {
@@ -1725,7 +1756,7 @@ function optionalInt(a, key, fallback, max = MAX_I64, min = 0n) {
 }
 function depinRequestBytes(method, request) {
   const r = request;
-  if (r?.protocol !== 5) fail("RPC protocol 5 required; no legacy fallback");
+  if (r?.protocol !== 6) fail("RPC protocol 6 required; no legacy fallback");
   let network = ZERO, pool = "", root = "", instance = ZERO, revision = ZERO;
   let token = "", address = "", nonce = "", kind = 0, args = new Uint8Array();
   if (method === "depingetmsginfo") {
@@ -1826,7 +1857,7 @@ function depinRequestBytes(method, request) {
       case "depinsubmitmsg":
         keys(a, ["encrypted"], ["encrypted"]);
         kind = 1;
-        if (token !== "" || typeof a.encrypted !== "string" || !/^(?:[0-9a-f]{2})+$/.test(a.encrypted) || a.encrypted.length > 65888)
+        if (token !== "" || typeof a.encrypted !== "string" || !/^(?:[0-9a-f]{2})+$/.test(a.encrypted) || a.encrypted.length > 2 * (114 + 32768 + 94))
           fail("Invalid submit envelope");
         args = blob(fixed(a.encrypted));
         break;
@@ -1857,7 +1888,7 @@ function depinRequestBytes(method, request) {
   integer(r.timestamp_ms);
   return concatBytes(
     text("Neurai/DePIN/RPC/request"),
-    number(5, 2),
+    number(6, 2),
     text(method),
     number(kind, 1),
     fixed(network),
@@ -1874,10 +1905,10 @@ function depinRequestBytes(method, request) {
   );
 }
 function depinRequestHash(method, request) {
-  return bytesToHex((0, import_sha2564.sha256)(depinRequestBytes(method, request)));
+  return bytesToHex((0, import_sha2566.sha256)(depinRequestBytes(method, request)));
 }
 function buildDepinRpcRequestPreimage({ method, request }) {
-  return "DEPIN-RPC-REQUEST-v5|" + depinRequestHash(method, request);
+  return "DEPIN-RPC-REQUEST-v6|" + depinRequestHash(method, request);
 }
 function createDepinRpcRequest({
   method,
@@ -1890,9 +1921,9 @@ function createDepinRpcRequest({
   timestampMs,
   clock = Date.now
 }) {
-  const request = { protocol: 5, request_id: requestId ?? bytesToHex(randomBytes(32)), timestamp_ms: timestampMs ?? clock() };
+  const request = { protocol: 6, request_id: requestId ?? bytesToHex(randomBytes(32)), timestamp_ms: timestampMs ?? clock() };
   if (method !== "depingetmsginfo") {
-    if (!context) fail("A verified RPC 5 context is required");
+    if (!context) fail("A verified RPC 6 context is required");
     Object.assign(request, {
       network: context.network,
       pool_pubkey: context.pool_pubkey,
@@ -1919,13 +1950,13 @@ function buildDepinRpcResponsePreimage({ method, reply, requestHash }) {
   hex(r.membership_blockhash, 32);
   hex(requestHash, 32);
   integer(r.membership_height, -1n, 2147483647n);
-  if (r.protocol !== 5 || r.body_kind !== 0 && r.body_kind !== 1) fail("Invalid RPC 5 response");
+  if (r.protocol !== 6 || r.body_kind !== 0 && r.body_kind !== 1) fail("Invalid RPC 6 response");
   const content = r.body_kind ? r.encrypted : r.body;
-  if (typeof content !== "string" || !/^(?:[0-9a-f]{2})+$/.test(content) || content.length > 2 * (82 + 4194304 + 94 * 50))
+  if (typeof content !== "string" || !/^(?:[0-9a-f]{2})+$/.test(content) || content.length > 2 * (114 + 4194304 + 94 * 50))
     fail("Invalid response body budget/hex");
   const bytes = concatBytes(
     text("Neurai/DePIN/RPC/response"),
-    number(5, 2),
+    number(6, 2),
     text(method),
     fixed(r.network),
     blob(fixed(r.pool_pubkey)),
@@ -1938,28 +1969,18 @@ function buildDepinRpcResponsePreimage({ method, reply, requestHash }) {
     number(r.body_kind, 1),
     blob(fixed(content))
   );
-  return "DEPIN-RPC-RESPONSE-v5|" + bytesToHex((0, import_sha2564.sha256)(bytes));
+  return "DEPIN-RPC-RESPONSE-v6|" + bytesToHex((0, import_sha2566.sha256)(bytes));
 }
 
 // src/depin-reply.js
 var MAX_DECODED_JSON_BYTES = 4 * 1024 * 1024;
-var MAX_REPLY_HEX_CHARS = 2 * (82 + MAX_DECODED_JSON_BYTES + 94 * 50);
+var MAX_REPLY_HEX_CHARS = 2 * (114 + MAX_DECODED_JSON_BYTES + 94 * 50);
 var VERIFIED_REPLIES = /* @__PURE__ */ new WeakSet();
 function isVerifiedDepinReply(value) {
   return !!value && VERIFIED_REPLIES.has(value);
 }
-var MAIN_GENESIS = "00000044d33c0c0ba019be5c0249730424a69cb4c222153322f68c6104484806";
-var TEST_GENESIS = "000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d";
-function expectedDepinNetwork(network, expectedNetworkHash) {
-  if (expectedNetworkHash !== void 0) {
-    if (!/^[0-9a-f]{64}$/.test(expectedNetworkHash)) throw new DepinProtocolError("Invalid expected genesis");
-    return expectedNetworkHash;
-  }
-  if (network === "regtest") throw new DepinProtocolError("regtest requires expectedNetworkHash");
-  return normalizeNetwork(network) === "mainnet" ? MAIN_GENESIS : TEST_GENESIS;
-}
 function poolKeyFingerprint(pubKey) {
-  const hash = bytesToHex((0, import_sha2565.sha256)(hexToBytes(parsePublicKey(pubKey).pointId)));
+  const hash = bytesToHex((0, import_sha2567.sha256)(hexToBytes(parsePublicKey(pubKey).pointId)));
   return hash.slice(0, 16).replace(/(.{4})(?=.)/g, "$1 ");
 }
 function buildDepinReplyPreimage({ method, reply, request }) {
@@ -1983,7 +2004,7 @@ function verifyDepinReply({ reply, method, request, poolPublicKey, expectedNetwo
     "poolsig"
   ];
   if (Object.keys(reply).length !== fields.length || fields.some((k) => !Object.prototype.hasOwnProperty.call(reply, k)))
-    throw new DepinProtocolError("Invalid RPC 5 reply fields");
+    throw new DepinProtocolError("Invalid RPC 6 reply fields");
   const requestHash = depinRequestHash(method, request);
   if (reply.request_hash !== requestHash) throw new DepinReplyAuthenticationError("Reply request hash mismatch");
   const expectedKey = parsePublicKey(poolPublicKey);
@@ -2032,8 +2053,7 @@ function parseJsonBytes(bytes, context) {
   if (bytes.length > MAX_DECODED_JSON_BYTES) throw new DepinProtocolError("Decoded JSON exceeds reply budget");
   try {
     const text2 = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    assertNoDuplicateJsonKeys(text2);
-    const value = (0, import_lossless_json.parse)(text2, null, (s) => /^-?\d+$/.test(s) && !Number.isSafeInteger(Number(s)) ? BigInt(s) : Number(s));
+    const value = parseDepinJson(text2);
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Reply JSON must be an object");
     return value;
   } catch (cause) {
@@ -2050,15 +2070,19 @@ async function openBoundReply(verified, opener) {
   const recipient = await decodeDepinAddress(verified.address);
   if (message.recipientKeys.size !== 1 || !message.recipientKeys.has(recipient.recipientId))
     throw new DepinReplyDecryptionError("Reply recipient identity mismatch");
+  const context = transportContext("reply", verified.context.network);
   let bytes;
   try {
-    bytes = typeof opener === "function" ? await opener(verified.replyHex) : await eciesDecrypt(message, await normalizePrivateKeyTo32Bytes(opener), verified.address);
+    bytes = typeof opener === "function" ? await opener(verified.replyHex, context) : await eciesDecrypt(message, await normalizePrivateKeyTo32Bytes(opener), context, verified.address);
     if (typeof bytes === "string") bytes = new TextEncoder().encode(bytes);
     if (!(bytes instanceof Uint8Array)) throw new Error("Opener did not return plaintext bytes");
   } catch (cause) {
     throw new DepinReplyDecryptionError("Could not open authenticated reply", cause);
   }
   return parseJsonBytes(bytes, verified.method);
+}
+function supportsVersion(versions, required) {
+  return Array.isArray(versions) && versions.every(Number.isSafeInteger) && versions.includes(required);
 }
 async function decodeDepinPoolInfo({ reply, request, trust, serviceId, network, expectedNetworkHash }) {
   if (!trust || !["pinned", "key", "tofu"].includes(trust.mode) || typeof serviceId !== "string" || !serviceId)
@@ -2070,7 +2094,7 @@ async function decodeDepinPoolInfo({ reply, request, trust, serviceId, network, 
   const poolPublicKey = pin?.poolPublicKey ?? (trust.mode === "key" ? trust.poolPublicKey : reply.pool_pubkey);
   const verified = verifyDepinReply({ reply, method: "depingetmsginfo", request, poolPublicKey, expectedNetworkHash: expectedGenesis });
   const info = decodePlainReply(verified);
-  if (info.protocol !== 5 || !info.accepted_protocols?.includes(5) || info.token !== reply.pool_root || info.depinpoolpkey !== reply.pool_pubkey || info.network !== reply.network || info.instance_id !== reply.instance_id)
+  if (info?.protocol !== 6 || !supportsVersion(info.accepted_protocols, 6) || !supportsVersion(info.ecies_formats, 3) || info.token !== reply.pool_root || info.depinpoolpkey !== reply.pool_pubkey || info.network !== reply.network || info.instance_id !== reply.instance_id)
     throw new DepinProtocolError("Bootstrap body/identity mismatch or unsupported protocol");
   for (const key of ["membership_revision", "membership_height", "membership_blockhash"])
     if (info[key] !== reply[key]) throw new DepinProtocolError("Bootstrap membership mismatch");
@@ -2129,18 +2153,14 @@ async function createSoftwareIdentity({ privateKey, network, address, addressTyp
       }
       return import_secp256k15.secp256k1.sign(digest, keyBytes).toDERRawBytes();
     },
-    openReply: async (encryptedHex) => {
+    openReply: async (encryptedHex, context) => {
       let message;
       try {
         message = deserializeEciesMessage(hexToBytes(encryptedHex));
       } catch (e) {
         throw new DepinReplyDecryptionError("envelope does not deserialize", e);
       }
-      const plaintext = await eciesDecrypt(message, keyBytes, finalAddress);
-      if (plaintext === null) {
-        throw new DepinReplyDecryptionError("envelope is not encrypted for this identity or failed authentication");
-      }
-      return plaintext;
+      return eciesDecrypt(message, keyBytes, context, finalAddress);
     }
   };
 }
@@ -2185,7 +2205,7 @@ async function getDepinPoolInfo({ rpc, serviceId, trust, network, expectedNetwor
 }
 async function callDepinRpc({ rpc, context, method, identity, token, address, challenge = "", args = {}, timestampMs, requestId }) {
   assertRpc(rpc);
-  if (!context) throw new DepinProtocolError("Verified pool context is required for RPC 5");
+  if (!context) throw new DepinProtocolError("Verified pool context is required for RPC 6");
   const privateCall = ["depinchallenge", "depinreceivemsg", "depinreceiveseq", "depinclearmsg", "depinsubmitmsg"].includes(method) || method === "depinlistsections" && !!identity;
   if (privateCall) assertIdentityCapabilities(identity, ["signMessage", "openReply"]);
   const request = createDepinRpcRequest({
@@ -2298,12 +2318,13 @@ async function buildDepinMessageForPool(params) {
       throw new DepinProtocolError("Identity key/address mismatch");
   }
   const resolution = await resolveDepinRecipients({ ...params, senderPubKey, senderAddress });
-  const fields = { ...buildParams, senderPubKey, senderAddress, recipientPubKeys: resolution.recipientPubKeys };
+  const fields = { ...buildParams, expectedNetworkHash: context.network, senderPubKey, senderAddress, recipientPubKeys: resolution.recipientPubKeys };
   let built;
   if (identity) {
     const preimage = await buildDepinPreimage(fields);
     const signature = await identity.signDigest(preimage.messageDigest.slice(), {
       kind: "message",
+      expectedNetworkHash: context.network,
       token: params.token,
       senderAddress,
       timestamp: params.timestamp,
@@ -2311,7 +2332,7 @@ async function buildDepinMessageForPool(params) {
       encryptedPayloadHex: preimage.encryptedPayloadHex
     });
     built = await assembleDepinMessage({ ...fields, encryptedPayloadHex: preimage.encryptedPayloadHex }, signature);
-    const verification = await verifyDepinReceivedMessage(await parseDepinMessage(built.hex), { network: params.network, senderPubKey });
+    const verification = await verifyDepinReceivedMessage(await parseDepinMessage(built.hex, fields), { network: params.network, expectedNetworkHash: context.network, senderPubKey });
     if (!verification.signatureValid) throw new DepinProtocolError("signDigest returned an invalid message signature");
     built.recipientCount = preimage.recipientCount;
   } else built = await buildDepinMessage(fields);
@@ -2351,9 +2372,13 @@ async function receiveDepinMessages(params) {
       previous = BigInt(item.sequence);
     }
   }
+  const delivered = Array.isArray(body) ? body : body.messages;
+  if (!Array.isArray(delivered) || delivered.some((message) => typeof message?.sender_pubkey_hex !== "string" || !message.sender_pubkey_hex))
+    throw new DepinProtocolError("RPC 6 messages must include sender_pubkey_hex");
   const decoded = await decodeDepinReceiveResponse(body, {
     network: params.network,
-    openPayload: (bytes) => params.identity.openReply(bytesToHex(bytes)),
+    expectedNetworkHash: context.network,
+    openPayload: (bytes, envelopeContext) => params.identity.openReply(bytesToHex(bytes), envelopeContext),
     requestedToken: params.requestedToken ?? params.token,
     resolveSenderPubKey: params.resolveSenderPubKey,
     limits: params.limits
@@ -2385,10 +2410,11 @@ function decodeSubmitResult(body) {
   return body;
 }
 async function submitDepinMessage(params) {
+  if (!params.context) throw new DepinProtocolError("Verified pool context is required for RPC 6");
   assertIdentityCapabilities(params.identity, ["signMessage", "openReply"]);
-  const parsed = await parseDepinMessage(params.messageHex);
+  const parsed = await parseDepinMessage(params.messageHex, { expectedNetworkHash: params.context.network });
   if (parsed.senderAddress !== params.identity.address) throw new DepinProtocolError("Message sender identity mismatch");
-  const envelope = await wrapMessageForServer(params.messageHex, params.context?.pool_pubkey, params.identity.address);
+  const envelope = await wrapMessageForServer(params.messageHex, params.context?.pool_pubkey, params.identity.address, params.context.network);
   const { body, context } = await callDepinRpc({ ...params, token: "", method: "depinsubmitmsg", args: { encrypted: envelope.encrypted } });
   return { ...decodeSubmitResult(body), context };
 }
@@ -2450,6 +2476,8 @@ if (typeof globalThis !== "undefined") {
     clearDepinMessages,
     submitDepinMessage,
     decodeSubmitResult,
+    messageContext,
+    transportContext,
     wrapMessageForServer,
     unwrapMessageFromServer,
     DepinRpcError,
@@ -2475,7 +2503,6 @@ if (typeof globalThis !== "undefined") {
       doubleSha256,
       ripemd160,
       hash160,
-      kdfSha256,
       base58Encode,
       base58CheckEncode,
       base58Decode,

@@ -1,4 +1,4 @@
-/** RPC 5 flows: no legacy request/signature fallback and no implicit replay of writes. */
+/** RPC 6 flows: no legacy request/signature fallback and no implicit replay of writes. */
 import { parsePublicKey } from './keys.js';
 import { decodeDepinAddress, pubKeyMatchesAddress } from './address.js';
 import { bytesToHex } from './bytes.js';
@@ -38,7 +38,7 @@ async function getDepinPoolInfo({ rpc, serviceId, trust, network, expectedNetwor
 
 async function callDepinRpc({ rpc, context, method, identity, token, address, challenge = '', args = {}, timestampMs, requestId }) {
   assertRpc(rpc);
-  if (!context) throw new DepinProtocolError('Verified pool context is required for RPC 5');
+  if (!context) throw new DepinProtocolError('Verified pool context is required for RPC 6');
   const privateCall =
     ['depinchallenge', 'depinreceivemsg', 'depinreceiveseq', 'depinclearmsg', 'depinsubmitmsg'].includes(method) ||
     (method === 'depinlistsections' && !!identity);
@@ -175,12 +175,13 @@ async function buildDepinMessageForPool(params) {
       throw new DepinProtocolError('Identity key/address mismatch');
   }
   const resolution = await resolveDepinRecipients({ ...params, senderPubKey, senderAddress });
-  const fields = { ...buildParams, senderPubKey, senderAddress, recipientPubKeys: resolution.recipientPubKeys };
+  const fields = { ...buildParams, expectedNetworkHash: context.network, senderPubKey, senderAddress, recipientPubKeys: resolution.recipientPubKeys };
   let built;
   if (identity) {
     const preimage = await buildDepinPreimage(fields);
     const signature = await identity.signDigest(preimage.messageDigest.slice(), {
       kind: 'message',
+      expectedNetworkHash: context.network,
       token: params.token,
       senderAddress,
       timestamp: params.timestamp,
@@ -188,7 +189,7 @@ async function buildDepinMessageForPool(params) {
       encryptedPayloadHex: preimage.encryptedPayloadHex,
     });
     built = await assembleDepinMessage({ ...fields, encryptedPayloadHex: preimage.encryptedPayloadHex }, signature);
-    const verification = await verifyDepinReceivedMessage(await parseDepinMessage(built.hex), { network: params.network, senderPubKey });
+    const verification = await verifyDepinReceivedMessage(await parseDepinMessage(built.hex, fields), { network: params.network, expectedNetworkHash: context.network, senderPubKey });
     if (!verification.signatureValid) throw new DepinProtocolError('signDigest returned an invalid message signature');
     built.recipientCount = preimage.recipientCount;
   } else built = await buildDepinMessage(fields);
@@ -238,9 +239,13 @@ async function receiveDepinMessages(params) {
       previous = BigInt(item.sequence);
     }
   }
+  const delivered = Array.isArray(body) ? body : body.messages;
+  if (!Array.isArray(delivered) || delivered.some(message => typeof message?.sender_pubkey_hex !== 'string' || !message.sender_pubkey_hex))
+    throw new DepinProtocolError('RPC 6 messages must include sender_pubkey_hex');
   const decoded = await decodeDepinReceiveResponse(body, {
     network: params.network,
-    openPayload: (bytes) => params.identity.openReply(bytesToHex(bytes)),
+    expectedNetworkHash: context.network,
+    openPayload: (bytes, envelopeContext) => params.identity.openReply(bytesToHex(bytes), envelopeContext),
     requestedToken: params.requestedToken ?? params.token,
     resolveSenderPubKey: params.resolveSenderPubKey,
     limits: params.limits,
@@ -275,10 +280,11 @@ function decodeSubmitResult(body) {
   return body;
 }
 async function submitDepinMessage(params) {
+  if (!params.context) throw new DepinProtocolError('Verified pool context is required for RPC 6');
   assertIdentityCapabilities(params.identity, ['signMessage', 'openReply']);
-  const parsed = await parseDepinMessage(params.messageHex);
+  const parsed = await parseDepinMessage(params.messageHex, { expectedNetworkHash: params.context.network });
   if (parsed.senderAddress !== params.identity.address) throw new DepinProtocolError('Message sender identity mismatch');
-  const envelope = await wrapMessageForServer(params.messageHex, params.context?.pool_pubkey, params.identity.address);
+  const envelope = await wrapMessageForServer(params.messageHex, params.context?.pool_pubkey, params.identity.address, params.context.network);
   const { body, context } = await callDepinRpc({ ...params, token: '', method: 'depinsubmitmsg', args: { encrypted: envelope.encrypted } });
   return { ...decodeSubmitResult(body), context };
 }

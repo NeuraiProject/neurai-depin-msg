@@ -1,3 +1,4 @@
+import { expectedDepinNetwork, messageContext } from './envelope-context.js';
 /**
  * CDepinMessage: build, parse, hash, sign, verify.
  *
@@ -15,7 +16,7 @@ import { doubleSha256, hash160 } from './hash.js';
 import { serializeString, serializeVector, serializeInt64, readString, readVector, readInt64 } from './serialize.js';
 import { isWIF, wifToHex, parsePublicKey, privateKeyMatchesPublicKey } from './keys.js';
 import { decodeDepinAddress, pubKeyMatchesAddress } from './address.js';
-import { eciesEncrypt, serializeEciesMessage } from './ecies.js';
+import { eciesEncrypt, serializeEciesMessage, deserializeEciesMessage } from './ecies.js';
 import { validateDepinSectionToken } from './scope.js';
 
 // Core limits (depinmsgpool.h)
@@ -56,8 +57,15 @@ function buildPreimageBytes({ token, senderAddress, timestamp, messageTypeByte, 
   );
 }
 
-async function computeDepinMessageHashBytes(fields) {
-  return doubleSha256(buildPreimageBytes(fields));
+async function computeDepinMessageHashBytes(fields, options) {
+  const context = messageContext(fields, expectedDepinNetwork(options.network, options.expectedNetworkHash));
+  return doubleSha256(concatBytes(context, serializeVector(fields.encryptedPayload)));
+}
+
+function assertBuildToken(token) {
+  if (!token) throw new Error('Token is required');
+  const check = validateDepinSectionToken(token);
+  if (!check.valid) throw new Error('Invalid DePIN token: ' + check.error);
 }
 
 /**
@@ -68,9 +76,7 @@ async function computeDepinMessageHashBytes(fields) {
  * the final, deduplicated list (Core's ECIES map size).
  */
 async function prepareBuildInputs(params) {
-  if (!params.token) throw new Error('Token is required');
-  const tokenCheck = validateDepinSectionToken(params.token);
-  if (!tokenCheck.valid) throw new Error('Invalid DePIN token: ' + tokenCheck.error);
+  assertBuildToken(params.token);
 
   if (!params.senderAddress) throw new Error('Sender address is required');
   if (!params.senderPubKey) throw new Error('Sender public key is required');
@@ -134,7 +140,8 @@ async function buildDepinMessage(params) {
   }
 
   const messageBytes = new TextEncoder().encode(params.message);
-  const eciesMsg = await eciesEncrypt(messageBytes, recipientKeyBytes);
+  const eciesMsg = await eciesEncrypt(messageBytes, recipientKeyBytes,
+    messageContext({ ...params, messageTypeByte: messageType.byte }, expectedDepinNetwork(params.network, params.expectedNetworkHash)));
   const encryptedPayload = serializeEciesMessage(eciesMsg);
 
   const fields = {
@@ -146,7 +153,7 @@ async function buildDepinMessage(params) {
   };
 
   // Core uses CHashWriter (SER_GETHASH): double-SHA256 of the preimage.
-  const messageHashBytes = await computeDepinMessageHashBytes(fields);
+  const messageHashBytes = await computeDepinMessageHashBytes(fields, params);
   // uint256 hashes display byte-reversed; messageHash matches debug.log.
   const messageHash = bytesToHex(messageHashBytes.slice().reverse());
 
@@ -179,7 +186,8 @@ async function buildDepinPreimage(params) {
   const { messageType, recipientKeyBytes } = await prepareBuildInputs(params);
 
   const messageBytes = new TextEncoder().encode(params.message);
-  const eciesMsg = await eciesEncrypt(messageBytes, recipientKeyBytes);
+  const eciesMsg = await eciesEncrypt(messageBytes, recipientKeyBytes,
+    messageContext({ ...params, messageTypeByte: messageType.byte }, expectedDepinNetwork(params.network, params.expectedNetworkHash)));
   const encryptedPayload = serializeEciesMessage(eciesMsg);
   const fields = {
     token: params.token,
@@ -188,7 +196,7 @@ async function buildDepinPreimage(params) {
     messageTypeByte: messageType.byte,
     encryptedPayload,
   };
-  const messageDigest = await computeDepinMessageHashBytes(fields);
+  const messageDigest = await computeDepinMessageHashBytes(fields, params);
 
   return {
     encryptedPayloadHex: bytesToHex(encryptedPayload),
@@ -208,7 +216,7 @@ async function buildDepinPreimage(params) {
  * Produces the identical wire format to buildDepinMessage.
  */
 async function assembleDepinMessage(params, signatureHexOrBytes) {
-  if (!params.token) throw new Error('Token is required');
+  assertBuildToken(params.token);
   if (!params.senderAddress) throw new Error('Sender address is required');
   if (!params.encryptedPayloadHex) throw new Error('encryptedPayloadHex is required');
   const messageType = normalizeMessageType(params.messageType);
@@ -247,7 +255,7 @@ async function assembleDepinMessage(params, signatureHexOrBytes) {
     messageTypeByte: messageType.byte,
     encryptedPayload,
   };
-  const messageHashBytes = await computeDepinMessageHashBytes(fields);
+  const messageHashBytes = await computeDepinMessageHashBytes(fields, params);
   const messageHash = bytesToHex(messageHashBytes.slice().reverse());
 
   const serialized = concatBytes(buildPreimageBytes(fields), serializeVector(signature));
@@ -267,7 +275,7 @@ async function assembleDepinMessage(params, signatureHexOrBytes) {
  * plus the computed message hash (byte-reversed hex, as displayed by Core).
  */
 async function parseDepinMessage(hexOrBytes, options = {}) {
-  const { maxPayloadBytes = 82 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS } = options;
+  const { maxPayloadBytes = 114 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS } = options;
 
   let bytes;
   if (hexOrBytes instanceof Uint8Array) {
@@ -308,7 +316,8 @@ async function parseDepinMessage(hexOrBytes, options = {}) {
     messageTypeByte,
     encryptedPayload: payloadRes.data,
   };
-  const hashBytes = await computeDepinMessageHashBytes(fields);
+  deserializeEciesMessage(payloadRes.data, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+  const hashBytes = await computeDepinMessageHashBytes(fields, options);
 
   return {
     token: fields.token,
@@ -411,7 +420,7 @@ async function verifyDepinReceivedMessage(message, options = {}) {
     };
   }
 
-  const hashBytes = await computeDepinMessageHashBytes(norm);
+  const hashBytes = await computeDepinMessageHashBytes(norm, options);
   const hash = bytesToHex(hashBytes.slice().reverse());
   const result = { signatureValid: false, authentication: 'invalid', hash, senderPubKey: null, reason: null };
 
@@ -442,7 +451,11 @@ async function verifyDepinReceivedMessage(message, options = {}) {
   }
 
   // Fast path: a supplied key must still hash to the sender address.
-  let suppliedKey = senderPubKey;
+  if ('sender_pubkey_hex' in message && (typeof message.sender_pubkey_hex !== 'string' || !message.sender_pubkey_hex)) {
+    result.reason = 'invalid sender_pubkey_hex';
+    return result;
+  }
+  let suppliedKey = message.sender_pubkey_hex ?? senderPubKey;
   if (!suppliedKey && typeof resolveSenderPubKey === 'function') {
     suppliedKey = await resolveSenderPubKey(norm.senderAddress);
   }

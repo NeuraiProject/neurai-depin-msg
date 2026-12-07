@@ -1,6 +1,6 @@
 /**
- * Type definitions for @neuraiproject/neurai-depin-msg 5.0.0
- * (DePIN Messaging Protocol 6)
+ * Type definitions for @neuraiproject/neurai-depin-msg 6.0.0
+ * (DePIN Messaging: protocol 6, classic mode; protocol 7, PQ mode)
  */
 
 export type Network = 'mainnet' | 'test' | 'testnet' | 'regtest';
@@ -88,6 +88,8 @@ export interface ParsedDepinMessage {
   hash: string;
   hashBytes: string;
   size: number;
+  /** Envelope format: 3 (classic, ECIES) or 4 (PQ mode, ML-KEM-768). */
+  format: 3 | 4;
 }
 
 export function parseDepinMessage(hexOrBytes: string | Uint8Array, options: EnvelopeNetwork & { maxPayloadBytes?: number }): Promise<ParsedDepinMessage>;
@@ -116,9 +118,11 @@ export interface VerifyResult {
   signatureValid: boolean;
   authentication: Authentication;
   hash: string | null;
-  /** Serialization whose hash160 matches the sender address. */
+  /** Serialization whose hash160 matches the sender address (format 3). Always null for format 4. */
   senderPubKey: string | null;
   reason: string | null;
+  /** 4 for envelope format 4; absent for format 3. */
+  format?: 4;
 }
 
 export function verifyDepinReceivedMessage(
@@ -142,6 +146,18 @@ export interface ValidateAndDecryptOptions extends VerifyOptions {
   openPayload?: ((payloadBytes: Uint8Array, context: Uint8Array) => Promise<Uint8Array | string | null> | Uint8Array | string | null) | null;
   requestedToken?: string | null;
   limits?: ReceiveLimits;
+  /** Format 4 (PQ mode): the reception key of the reader. Give `decapsulate`
+   *  (a device keeps dk) or `kemSecretKey`. `privateKey` does not open format 4. */
+  receiver?: DepinPqReceiver | null;
+}
+
+export interface DepinPqReceiver {
+  /** The reader's address (Legacy, strict ECDSA or strict PQ): its dest_id selects the entry. */
+  address: string;
+  /** Registered ML-KEM-768 encapsulation key (hex or bytes, 1184 bytes). */
+  kemPublicKey: string | Uint8Array;
+  decapsulate?: (kemCiphertext: Uint8Array) => Promise<Uint8Array> | Uint8Array;
+  kemSecretKey?: string | Uint8Array;
 }
 
 export interface ValidatedDepinMessage {
@@ -154,6 +170,8 @@ export interface ValidatedDepinMessage {
   senderPubKey: string | null;
   /** null when this key is not among the recipients (not an error). */
   plaintext: string | null;
+  /** 4 for envelope format 4; absent for format 3. */
+  format?: 4;
 }
 
 export function validateAndDecryptDepinMessage(
@@ -229,6 +247,8 @@ export interface DepinRecipientsResolution extends DecodedDepinRecipients {
 }
 
 export function resolveDepinRecipients(params: ResolveDepinRecipientsParams): Promise<DepinRecipientsResolution>;
+/** PQ mode (protocol 7 context): see resolveDepinRecipientsPQ. */
+export function resolveDepinRecipients(params: ResolveDepinRecipientsPQParams): Promise<DepinRecipientsResolutionPQ>;
 
 export function buildDepinMessageForPool(
   params: ResolveDepinRecipientsParams & Omit<BuildDepinMessageParams, 'recipientPubKeys'>,
@@ -246,6 +266,18 @@ export function buildDepinMessageForPool(
       privateKey?: never;
     },
 ): Promise<BuildDepinMessageResult & { resolution: DepinRecipientsResolution; context: DepinRpcContext }>;
+
+/** PQ mode: resolves the reception keys, builds format 4 and signs it with identity.signMessage. */
+export function buildDepinMessageForPool(
+  params: Omit<ResolveDepinRecipientsPQParams, 'senderAddress'> & {
+    identity: PqModeIdentity;
+    timestamp: number;
+    messageType: MessageType;
+    message: string;
+    maxMessageBytes?: number;
+    network: Network;
+  },
+): Promise<BuildDepinMessagePQResult & { resolution: DepinRecipientsResolutionPQ; context: DepinRpcContextPQ }>;
 
 /** Pure decoder for an already verified/decoded recipients body. */
 export function decodeDepinRecipientDirectory(
@@ -309,10 +341,12 @@ export function decodeP2PKHAddress(
   address: string,
   network?: Network | null,
 ): Promise<{ version: number; payload: Uint8Array; network: 'mainnet' | 'test' | null }>;
+/** Legacy P2PKH or strict ECDSA; strict PQ (`pq1z…` / `tpq1z…`) too with `allowPQ` (PQ mode only). */
 export function decodeDepinAddress(
   address: string,
   network?: Network | null,
-): Promise<{ type: 'legacy' | 'ecdsa'; payload: Uint8Array; network: 'mainnet' | 'test'; recipientId: string }>;
+  options?: { allowPQ?: boolean },
+): Promise<{ type: 'legacy' | 'ecdsa' | 'pq'; payload: Uint8Array; network: 'mainnet' | 'test'; recipientId: string }>;
 export function encodeEcdsaAddress(publicKey: Uint8Array, network: Network): string;
 export function strictEcdsaCommitment(publicKey: Uint8Array): Uint8Array;
 export function pubKeyMatchesAddress(pubKeyBytes: Uint8Array, address: string, network?: Network): Promise<boolean>;
@@ -533,14 +567,37 @@ export function verifyDepinReply(params: {
 export function decodePlainReply(reply: VerifiedDepinReply): Record<string, unknown>;
 export type OpenReply = (encryptedHex: string, context: Uint8Array) => Promise<Uint8Array | string | null> | Uint8Array | string | null;
 export function openBoundReply(reply: VerifiedDepinReply, opener: string | OpenReply): Promise<Record<string, unknown>>;
+/** Pin of a pool in the classic mode (protocol 6). Pins of 5.x carry no protocol/mode and are read as classic. */
 export interface PoolPin {
   serviceId: string;
+  protocol?: 6;
+  mode?: 'classic';
   poolRoot: string;
   poolPublicKey: string;
   network?: string;
 }
-export type PoolTrust = { mode: 'pinned'; pin: PoolPin } | { mode: 'key'; poolPublicKey: string } | { mode: 'tofu' };
+/** Pin of a pool in the PQ mode (protocol 7): the strict PQ address of the pool. */
+export interface PoolPinPQ {
+  serviceId: string;
+  protocol: 7;
+  mode: 'pq';
+  poolRoot: string;
+  poolAddress: string;
+  network?: string;
+}
+/**
+ * 'pinned' (a pin of either mode), 'key' (classic pool key learned out of
+ * band), 'address' (PQ pool address learned out of band) or 'tofu'. A pin is
+ * never followed into the other mode: that needs a new pin confirmed by the user.
+ */
+export type PoolTrust =
+  | { mode: 'pinned'; pin: PoolPin | PoolPinPQ }
+  | { mode: 'key'; poolPublicKey: string }
+  | { mode: 'address'; poolAddress: string }
+  | { mode: 'tofu' };
 export interface DepinPoolInfoResult {
+  /** Discriminant: 6 here, 7 for DepinPoolInfoResultPQ. */
+  protocol: 6;
   info: Record<string, unknown> & {
     enabled: boolean;
     token: string;
@@ -556,6 +613,29 @@ export interface DepinPoolInfoResult {
   trust: 'pinned' | 'key' | 'tofu';
   fingerprint: string;
 }
+export interface DepinPoolInfoResultPQ {
+  protocol: 7;
+  info: Record<string, unknown> & {
+    enabled: boolean;
+    maxrecipients: number;
+    maxmessagesize: number;
+    protocol: 7;
+    mode: 'pq';
+    pool_address: string;
+    pool_root: string;
+    transport_kem_suite: 'ML-KEM-768';
+    transport_kem_pubkey: string;
+    transport_key_id: string;
+    max_message_wire_bytes?: number;
+    max_signature_bytes?: number;
+    server_time_ms: number;
+  };
+  pin: PoolPinPQ;
+  context: DepinRpcContextPQ;
+  trust: 'pinned' | 'address' | 'tofu';
+  /** poolAddressFingerprint of the pool address. */
+  fingerprint: string;
+}
 export interface DepinPoolInfoParams {
   rpc: DepinRpc;
   serviceId: string;
@@ -564,17 +644,55 @@ export interface DepinPoolInfoParams {
   expectedNetworkHash?: string;
   timestampMs?: number;
   requestId?: string;
+  /**
+   * 6 (classic), 7 (PQ) or 'auto'. Default: the protocol of the pin, 6 for
+   * trust 'key', 7 for 'address', 'auto' for 'tofu' (protocol 6 first, then
+   * the one an unsupported_protocol answer names). A pinned or explicit
+   * protocol never follows that answer: PoolPinMismatchError.
+   */
+  protocol?: 6 | 7 | 'auto';
 }
-export function getDepinPoolInfo(params: DepinPoolInfoParams): Promise<DepinPoolInfoResult>;
+/** Classic mode: explicit protocol 6, trust 'key' or a classic pin. */
+export function getDepinPoolInfo(
+  params: DepinPoolInfoParams &
+    (
+      | { protocol: 6 }
+      | { protocol?: undefined; trust: { mode: 'key'; poolPublicKey: string } | { mode: 'pinned'; pin: PoolPin } }
+    ),
+): Promise<DepinPoolInfoResult>;
+/** PQ mode: explicit protocol 7, trust 'address' or a PQ pin. */
+export function getDepinPoolInfo(
+  params: DepinPoolInfoParams &
+    (
+      | { protocol: 7 }
+      | { protocol?: undefined; trust: { mode: 'address'; poolAddress: string } | { mode: 'pinned'; pin: PoolPinPQ } }
+    ),
+): Promise<DepinPoolInfoResultPQ>;
+/** TOFU or 'auto': either mode; narrow with `result.protocol`. */
+export function getDepinPoolInfo(params: DepinPoolInfoParams): Promise<DepinPoolInfoResult | DepinPoolInfoResultPQ>;
 export function decodeDepinPoolInfo(
-  params: Omit<DepinPoolInfoParams, 'rpc'> & { reply: unknown; request: DepinBootstrapRequest },
+  params: Omit<DepinPoolInfoParams, 'rpc' | 'protocol'> & { reply: unknown; request: DepinBootstrapRequest },
 ): Promise<DepinPoolInfoResult>;
 export function poolKeyFingerprint(publicKey: string | Uint8Array): string;
 export interface DepinAuthSigningContext {
   kind: 'rpc';
+  /** 7 in the PQ mode; absent in the classic mode. */
+  protocol?: 7;
   method: string;
-  request: DepinRpcRequest;
+  request: DepinRpcRequest | DepinRpcRequestPQ;
   requestHash: string;
+}
+/** What a signer is asked to sign for a format 4 message: "DEPIN-MSG-v4|" ‖ hex(digest). */
+export interface DepinMessageSigningContextPQ {
+  kind: 'message';
+  protocol: 7;
+  format: 4;
+  expectedNetworkHash: string;
+  token: string;
+  senderAddress: string;
+  timestamp: number;
+  messageType: number;
+  digest: string;
 }
 export interface DepinMessageSigningContext {
   kind: 'message';
@@ -585,7 +703,10 @@ export interface DepinMessageSigningContext {
   messageType: number;
   encryptedPayloadHex: string;
 }
-export type SignMessage = (preimage: string, context?: DepinAuthSigningContext) => Promise<string> | string;
+export type SignMessage = (
+  preimage: string,
+  context?: DepinAuthSigningContext | DepinMessageSigningContextPQ,
+) => Promise<string> | string;
 /** Return the DER or compact signature, or throw when the signer declines. */
 export type SignDigest = (digest: Uint8Array, context?: DepinMessageSigningContext) => Promise<Uint8Array | string> | Uint8Array | string;
 export interface HolderIdentity {
@@ -597,18 +718,90 @@ export interface SenderIdentity extends HolderIdentity {
   publicKey: string;
   signDigest: SignDigest;
 }
+/** The ML-KEM-768 reception key capability (PQ mode): reads format 4. */
+export interface ReceiveCapability {
+  /** Hex encapsulation key (1184 bytes). */
+  kemPublicKey: string;
+  /** SHA256(kemPublicKey), hex. */
+  kemKeyId: string;
+  /** Set when the key comes from a mnemonic of fewer than 24 words. */
+  receiveWarning: string | null;
+  decapsulate(kemCiphertext: Uint8Array): Promise<Uint8Array> | Uint8Array;
+}
+/** Any identity of the PQ mode: it signs with signMessage only; reading also needs ReceiveCapability. */
+export interface PqModeIdentity {
+  address: string;
+  signMessage: SignMessage;
+  kemPublicKey?: string;
+  decapsulate?: (kemCiphertext: Uint8Array) => Promise<Uint8Array> | Uint8Array;
+}
+export interface PqIdentity {
+  address: string;
+  addressType: 'pq';
+  /** Hex ML-DSA-44 public key (1312 bytes). */
+  publicKey: string;
+  network: 'mainnet' | 'test';
+  signMessage: SignMessage;
+}
+/**
+ * `receive` adds the receive/v1 reception key of the address:
+ * { mnemonic, passphrase? } | { bip39Seed } | { kemSecretKey, kemPublicKey }.
+ * Regtest needs `expectedNetworkHash` to derive it.
+ */
+export type ReceiveKeySource =
+  | { mnemonic: string; passphrase?: string }
+  | { bip39Seed: string | Uint8Array }
+  | { kemSecretKey: string | Uint8Array; kemPublicKey: string | Uint8Array };
 export function createSoftwareIdentity(params: {
   privateKey: string;
   network: Network;
   address?: string;
   addressType?: 'legacy' | 'ecdsa';
-}): Promise<SenderIdentity & { network: 'mainnet' | 'test' }>;
-export function assertIdentityCapabilities(identity: unknown, capabilities: Array<'signMessage' | 'signDigest' | 'openReply'>): void;
-export interface DepinCallParams {
+  receive?: undefined;
+}): Promise<SenderIdentity & { network: 'mainnet' | 'test'; addressType: 'legacy' | 'ecdsa' }>;
+export function createSoftwareIdentity(params: {
+  privateKey: string;
+  network: Network;
+  address?: string;
+  addressType?: 'legacy' | 'ecdsa';
+  receive: ReceiveKeySource;
+  expectedNetworkHash?: string;
+}): Promise<SenderIdentity & ReceiveCapability & { network: 'mainnet' | 'test'; addressType: 'legacy' | 'ecdsa' }>;
+/** Strict PQ identity: `pqSeed` (32-byte ML-DSA-44 seed) or `pqSecretKey` + `pqPublicKey`. */
+export function createSoftwareIdentity(
+  params: {
+    addressType: 'pq';
+    network: Network;
+    address?: string;
+    receive?: undefined;
+  } & ({ pqSeed: string | Uint8Array } | { pqSecretKey: string | Uint8Array; pqPublicKey: string | Uint8Array }),
+): Promise<PqIdentity>;
+export function createSoftwareIdentity(
+  params: {
+    addressType: 'pq';
+    network: Network;
+    address?: string;
+    receive: ReceiveKeySource;
+    expectedNetworkHash?: string;
+  } & ({ pqSeed: string | Uint8Array } | { pqSecretKey: string | Uint8Array; pqPublicKey: string | Uint8Array }),
+): Promise<PqIdentity & ReceiveCapability>;
+export function assertIdentityCapabilities(
+  identity: unknown,
+  capabilities: Array<'signMessage' | 'signDigest' | 'openReply' | 'decapsulate'>,
+): void;
+export type AnyDepinRpcContext = DepinRpcContext | DepinRpcContextPQ;
+/** The identity a flow needs under a context: HolderIdentity (classic) or PqModeIdentity (PQ mode). */
+export type DepinIdentityFor<C extends AnyDepinRpcContext> = C extends DepinRpcContextPQ ? PqModeIdentity : HolderIdentity;
+/** Reading format 4 also needs the reception key. */
+export type DepinReaderFor<C extends AnyDepinRpcContext> = C extends DepinRpcContextPQ
+  ? PqModeIdentity & Pick<ReceiveCapability, 'kemPublicKey' | 'decapsulate'>
+  : HolderIdentity;
+/** A verified context of either mode; a protocol 7 context runs the call sealed to the pool (callDepinRpcPQ). */
+export interface DepinCallParams<C extends AnyDepinRpcContext = DepinRpcContext> {
   rpc: DepinRpc;
-  context: DepinRpcContext;
+  context: C;
   method: string;
-  identity?: HolderIdentity;
+  identity?: DepinIdentityFor<C>;
   token?: string;
   address?: string;
   challenge?: string;
@@ -616,34 +809,36 @@ export interface DepinCallParams {
   timestampMs?: number | bigint;
   requestId?: string;
 }
-export function callDepinRpc(
-  params: DepinCallParams,
-): Promise<{ body: Record<string, unknown>; context: DepinRpcContext; membershipChanged: boolean }>;
+type FlowParams<C extends AnyDepinRpcContext> = Omit<DepinCallParams<C>, 'method' | 'identity' | 'context'> & { context: C };
+export function callDepinRpc<C extends AnyDepinRpcContext = DepinRpcContext>(
+  params: DepinCallParams<C>,
+): Promise<{ body: Record<string, unknown>; context: C; membershipChanged: boolean }>;
 export class DepinRpcError extends Error {
   code: number;
   data: Record<string, unknown>;
   depinError: string | null;
-  context: DepinRpcContext;
+  context: AnyDepinRpcContext;
 }
-export interface ChallengeResult {
+export interface ChallengeResult<C extends AnyDepinRpcContext = DepinRpcContext> {
   challenge: string;
   expiresIn: number;
   type: 'receive' | 'admin';
-  context: DepinRpcContext;
+  context: C;
 }
-export function requestDepinChallenge(
-  params: Omit<DepinCallParams, 'method' | 'identity'> & { identity: HolderIdentity; token: string; type?: 'receive' | 'admin' },
-): Promise<ChallengeResult>;
+export function requestDepinChallenge<C extends AnyDepinRpcContext = DepinRpcContext>(
+  params: FlowParams<C> & { identity: DepinIdentityFor<C>; token: string; type?: 'receive' | 'admin' },
+): Promise<ChallengeResult<C>>;
 export function decodeChallengeResult(body: unknown, type: 'receive' | 'admin'): Omit<ChallengeResult, 'context'>;
-export interface ReceiveMessagesResult extends DecodedReceiveResponse {
+export interface ReceiveMessagesResult<C extends AnyDepinRpcContext = DepinRpcContext> extends DecodedReceiveResponse {
   cursor: DepinSequenceCursor | null;
-  context: DepinRpcContext;
+  context: C;
   membershipChanged: boolean;
   raw: Record<string, unknown>;
 }
-export function receiveDepinMessages(
-  params: Omit<DepinCallParams, 'method' | 'identity'> & {
-    identity: HolderIdentity;
+/** Under a PQ context only format 4 messages are shown (`ok`); the identity needs `decapsulate`. */
+export function receiveDepinMessages<C extends AnyDepinRpcContext = DepinRpcContext>(
+  params: FlowParams<C> & {
+    identity: DepinReaderFor<C>;
     token: string;
     challenge: string;
     network: Network;
@@ -657,7 +852,7 @@ export function receiveDepinMessages(
     resolveSenderPubKey?: (address: string) => string | Promise<string>;
     limits?: ReceiveLimits;
   },
-): Promise<ReceiveMessagesResult>;
+): Promise<ReceiveMessagesResult<C>>;
 export interface DepinSection {
   name: string;
   label?: string;
@@ -666,22 +861,354 @@ export interface DepinSection {
   messages?: number;
   [key: string]: unknown;
 }
-export function listDepinSectionsPublic(
-  params: Omit<DepinCallParams, 'method'>,
-): Promise<{ sections: DepinSection[]; context: DepinRpcContext }>;
-export function listDepinSectionsPrivate(
-  params: Omit<DepinCallParams, 'method'> & { scope: string; identity: HolderIdentity; challenge: string },
-): Promise<{ sections: DepinSection[]; nextChallenge: string | null; nextExpiresIn: number | null; context: DepinRpcContext }>;
-export function clearDepinMessages(
-  params: Omit<DepinCallParams, 'method'> & {
-    identity: HolderIdentity;
+export function listDepinSectionsPublic<C extends AnyDepinRpcContext = DepinRpcContext>(
+  params: FlowParams<C>,
+): Promise<{ sections: DepinSection[]; context: C }>;
+export function listDepinSectionsPrivate<C extends AnyDepinRpcContext = DepinRpcContext>(
+  params: FlowParams<C> & { scope: string; identity: DepinIdentityFor<C>; challenge: string },
+): Promise<{ sections: DepinSection[]; nextChallenge: string | null; nextExpiresIn: number | null; context: C }>;
+export function clearDepinMessages<C extends AnyDepinRpcContext = DepinRpcContext>(
+  params: FlowParams<C> & {
+    identity: DepinIdentityFor<C>;
     challenge: string;
     scope?: string;
     mode?: 'expired' | 'all' | number | bigint;
   },
-): Promise<Record<string, unknown> & { context: DepinRpcContext }>;
-export function submitDepinMessage(
-  params: Omit<DepinCallParams, 'method'> & { identity: HolderIdentity; messageHex: string },
-): Promise<Record<string, unknown> & { result: 'success'; hash: string; context: DepinRpcContext }>;
+): Promise<Record<string, unknown> & { context: C }>;
+/** Under a PQ context the message must be of format 4 and sent by the identity. */
+export function submitDepinMessage<C extends AnyDepinRpcContext = DepinRpcContext>(
+  params: FlowParams<C> & { identity: DepinIdentityFor<C>; messageHex: string },
+): Promise<Record<string, unknown> & { result: 'success'; hash: string; context: C }>;
 export function decodeSubmitResult(body: unknown): Record<string, unknown> & { result: 'success'; hash: string };
+
+// ---------------------------------------------------------------------------
+// PQ mode (protocol 7): RPC, transport sealing, pool discovery
+// ---------------------------------------------------------------------------
+
+export const DEPIN_RPC_PROTOCOL_PQ: 7;
+export const DEPIN_RPC_PROTOCOLS: readonly [6, 7];
+/** A verified protocol 7 context (getDepinPoolInfo). */
+export interface DepinRpcContextPQ {
+  protocol: 7;
+  mode: 'pq';
+  network: string;
+  pool_address: string;
+  pool_root: string;
+  instance_id: string;
+  transport_key_id: string;
+  membership_revision: string;
+  membership_height: number;
+  membership_blockhash: string;
+  /** The pool's ML-KEM-768 transport key (hex), from the signed descriptor. */
+  transport_kem_pubkey: string;
+  clockOffsetMs?: number;
+}
+export interface DepinBootstrapRequestPQ {
+  protocol: 7;
+  request_id: string;
+  timestamp_ms: number | bigint;
+}
+export interface DepinRpcRequestPQ extends DepinBootstrapRequestPQ {
+  network: string;
+  pool_address: string;
+  pool_root: string;
+  instance_id: string;
+  /** Z32 for a public request; the outer hash of its encapsulation otherwise. */
+  outer_hash: string;
+  membership_revision: string;
+  token: string;
+  address: string;
+  challenge: string;
+  args: Record<string, unknown>;
+  signature: string;
+}
+export interface DepinReplyPQ {
+  protocol: 7;
+  network: string;
+  pool_address: string;
+  pool_root: string;
+  instance_id: string;
+  transport_key_id: string;
+  outer_hash: string;
+  membership_revision: string;
+  membership_height: number;
+  membership_blockhash: string;
+  request_hash: string;
+  body_kind: 0 | 1;
+  poolsig: string;
+  body?: string;
+  encrypted?: string;
+}
+/** All a proxy sees of a sealed request. */
+export interface DepinSealedRequest {
+  protocol: 7;
+  network: string;
+  pool_address: string;
+  instance_id: string;
+  transport_key_id: string;
+  kem_ct: string;
+  sealed: string;
+}
+export interface DepinRequestEncapsulation {
+  kemCiphertext: Uint8Array;
+  /** Hex outer hash: the request binds to it. */
+  outerHash: string;
+  requestKey: Uint8Array;
+  responseKey: Uint8Array;
+}
+export interface CreateDepinRpcRequestPQParams {
+  method: string;
+  context?: DepinRpcContextPQ;
+  token?: string;
+  address?: string;
+  challenge?: string;
+  args?: Record<string, unknown>;
+  /** Hex outer hash of the request's encapsulation; Z32 (default) for a public request. */
+  outerHash?: string;
+  timestampMs?: number | bigint;
+  requestId?: string;
+  clock?: () => number;
+}
+export function createDepinRpcRequestPQ(params: CreateDepinRpcRequestPQParams): DepinRpcRequestPQ | DepinBootstrapRequestPQ;
+/** R7: the bytes a protocol 7 request signs, after strict validation. */
+export function depinRequestBytesPQ(method: string, request: DepinBootstrapRequestPQ | DepinRpcRequestPQ): Uint8Array;
+export function depinRequestHashPQ(method: string, request: DepinBootstrapRequestPQ | DepinRpcRequestPQ): string;
+/** 0 public, 1 timestamped, 2 read, 3 administration. */
+export function depinRequestKindPQ(method: string, request: DepinBootstrapRequestPQ | DepinRpcRequestPQ): 0 | 1 | 2 | 3;
+/** "DEPIN-RPC-REQUEST-v7|" ‖ hex(SHA256(R7)). */
+export function buildDepinRpcRequestPreimagePQ(params: { method: string; request: DepinBootstrapRequestPQ | DepinRpcRequestPQ }): string;
+/** "DEPIN-RPC-RESPONSE-v7|" ‖ hex(SHA256(Q7)). */
+export function buildDepinRpcResponsePreimagePQ(params: { method: string; reply: DepinReplyPQ }): string;
+export function depinOuterHash(
+  method: string,
+  identity: { network: string; pool_address: string; instance_id: string; transport_key_id: string },
+  kemCiphertext: Uint8Array,
+): Uint8Array;
+export function depinTransportKeys(sharedSecret: Uint8Array, outerHash: Uint8Array): { requestKey: Uint8Array; responseKey: Uint8Array };
+/** One encapsulation to the pool's transport key, for one request. */
+export function encapsulateDepinRequest(method: string, context: DepinRpcContextPQ): DepinRequestEncapsulation;
+export function sealDepinRpcRequest(
+  encapsulation: DepinRequestEncapsulation,
+  context: DepinRpcContextPQ,
+  request: DepinRpcRequestPQ,
+): DepinSealedRequest;
+/** Short display fingerprint of a PQ pool address (four groups of four hex digits). */
+export function poolAddressFingerprint(address: string): string;
+export function verifyDepinReplyPQ(params: {
+  reply: unknown;
+  method: string;
+  request: DepinBootstrapRequestPQ | DepinRpcRequestPQ;
+  requestHash: string;
+  outerHash?: string;
+  responseKey?: Uint8Array | null;
+  poolAddress: string;
+  expectedNetworkHash?: string;
+  transportKeyId?: string;
+}): Promise<{
+  body: Record<string, unknown>;
+  context: Omit<DepinRpcContextPQ, 'transport_kem_pubkey' | 'clockOffsetMs'>;
+  requestHash: string;
+}>;
+export function decodeDepinPoolInfoPQ(
+  params: Omit<DepinPoolInfoParams, 'rpc' | 'protocol'> & { reply: unknown; request: DepinBootstrapRequestPQ; requestHash: string },
+): Promise<DepinPoolInfoResultPQ>;
+/** callDepinRpc under a protocol 7 context. */
+export function callDepinRpcPQ(
+  params: DepinCallParams<DepinRpcContextPQ>,
+): Promise<{ body: Record<string, unknown>; context: DepinRpcContextPQ; membershipChanged: boolean }>;
+
+// ---------------------------------------------------------------------------
+// PQ mode: reception keys and recipients
+// ---------------------------------------------------------------------------
+
+/** A confirmed `NKEM` registration (depingetkemkeys, getpubkey kem_keys). */
+export interface DepinKemKey {
+  suite: 'ML-KEM-768';
+  publicKey: string;
+  keyId: string;
+  height: number;
+  blockhash: string;
+  txid: string;
+}
+/** Registered reception keys, asked in batches of 50. A pool can lie: cross-check keyId when it matters. */
+export function getDepinKemKeys(params: {
+  rpc: DepinRpc;
+  context: DepinRpcContextPQ;
+  addresses: string[];
+  timestampMs?: number | bigint;
+}): Promise<Array<{ address: string; kemKey: DepinKemKey | null }>>;
+export function decodeDepinKemKeys(body: unknown, addresses: string[]): Array<{ address: string; kemKey: DepinKemKey | null }>;
+export function decodeDepinRecipientDirectoryPQ(
+  body: unknown,
+  params: { token: string; poolRoot: string; network?: Network; requireComplete?: boolean },
+): Promise<Array<{ address: string; keyId: string; destId: string }>>;
+export interface ResolveDepinRecipientsPQParams {
+  rpc: DepinRpc;
+  context: DepinRpcContextPQ;
+  token: string;
+  poolRoot?: string;
+  /** Pool limit, 1..50, sender included. */
+  maxRecipients: number;
+  selectedAddresses?: string[];
+  senderAddress: string;
+  network?: Network;
+  /** Optional cross-check of each key against an independent source. */
+  verifyKemKey?: (address: string, kemKey: DepinKemKey) => boolean | Promise<boolean>;
+  timestampMs?: number | bigint;
+}
+export interface DepinRecipientsResolutionPQ {
+  recipients: Array<{ address: string; kemPublicKey: string; keyId: string }>;
+  recipientCount: number;
+  /** The sender is an entry (it has a registration) and can read its own message. */
+  senderIncluded: boolean;
+  senderIncludedInHolders: boolean;
+  ancestors: string[];
+  maxRecipients: number;
+  skipped: {
+    noKey: number | null;
+    noKeyComplete: boolean | null;
+    restricted: number | null;
+    restrictedComplete: boolean | null;
+  };
+  body: Record<string, unknown>;
+  context: DepinRpcContextPQ;
+  membershipChanged: boolean;
+}
+export function resolveDepinRecipientsPQ(params: ResolveDepinRecipientsPQParams): Promise<DepinRecipientsResolutionPQ>;
+// ---------------------------------------------------------------------------
+// PQ mode: envelope format 4 and messages
+// ---------------------------------------------------------------------------
+
+export const DEPIN_ENVELOPE_FORMAT_PQ: 4;
+export const MAX_DEPIN_MESSAGE_WIRE_BYTES_PQ: number;
+export const MAX_DEPIN_SIGNATURE_BYTES_PQ: number;
+export interface ParsedDepinEnvelopePQ {
+  commitment: Uint8Array;
+  payload: Uint8Array;
+  entries: Array<{ destId: Uint8Array; kemCiphertext: Uint8Array; wrap: Uint8Array }>;
+}
+export interface DepinEnvelopeLimitsPQ {
+  maxPlaintext?: number;
+  maxRecipients?: number;
+}
+export function depinEnvelopeWireLimitPQ(maxPlaintext?: number, maxRecipients?: number): number;
+export function depinMessageContextPQ(
+  fields: { token: string; senderAddress: string; timestamp: number; messageTypeByte: number },
+  genesis: string,
+): Uint8Array;
+/** Encrypts for [{ destId, publicKey }] (dest_id and registered key); entries are sorted by dest_id. */
+export function sealDepinEnvelopePQ(
+  plaintext: Uint8Array,
+  recipients: Array<{ destId: string | Uint8Array; publicKey: string | Uint8Array }>,
+  context: Uint8Array,
+): Uint8Array;
+/** Strict decoder; throws DepinProtocolError('Invalid KEM message payload: …'). */
+export function parseDepinEnvelopePQ(envelope: string | Uint8Array, limits?: DepinEnvelopeLimitsPQ): ParsedDepinEnvelopePQ;
+/**
+ * Plaintext for one recipient, or null when the envelope has no entry for
+ * `destId`. Any later failure throws DepinReplyDecryptionError.
+ */
+export function openDepinEnvelopePQ(
+  envelope: string | Uint8Array | ParsedDepinEnvelopePQ,
+  receiver: {
+    destId: string | Uint8Array;
+    publicKey: string | Uint8Array;
+    decapsulate?: (kemCiphertext: Uint8Array) => Promise<Uint8Array> | Uint8Array;
+    secretKey?: string | Uint8Array;
+  },
+  context: Uint8Array,
+  limits?: DepinEnvelopeLimitsPQ,
+): Promise<Uint8Array | null>;
+export interface BuildDepinMessagePQParams {
+  token: string;
+  senderAddress: string;
+  timestamp: number;
+  messageType: MessageType | 1 | 2;
+  message: string;
+  /** Confirmed reception keys. Include the sender to read your own message; 'private' allows two entries. */
+  recipients: Array<{ address: string; kemPublicKey: string | Uint8Array }>;
+  signMessage: SignMessage;
+  network?: Network;
+  expectedNetworkHash?: string;
+  maxMessageBytes?: number;
+  maxRecipients?: number;
+}
+export interface BuildDepinMessagePQResult {
+  hex: string;
+  messageHash: string;
+  messageHashBytes: string;
+  encryptedSize: number;
+  recipientCount: number;
+  messageType: MessageType;
+  format: 4;
+}
+/** Builds and signs a format 4 message; the signature is verified locally first. */
+export function buildDepinMessagePQ(params: BuildDepinMessagePQParams): Promise<BuildDepinMessagePQResult>;
+/** SHA256d(context ‖ var(encryptedPayload)). */
+export function depinMessageDigestPQ(context: Uint8Array, encryptedPayload: Uint8Array): Uint8Array;
+/** "DEPIN-MSG-v4|" ‖ hex(digest). */
+export function depinMessageSigningTextPQ(digest: Uint8Array): string;
+
+// ---------------------------------------------------------------------------
+// PQ mode: ML-KEM-768, receive/v1 keys, NKEM, strict PQ addresses
+// ---------------------------------------------------------------------------
+
+export const DEPIN_KEM_SUITE_NAME: 'ML-KEM-768';
+export const ML_KEM_768: Readonly<{
+  publicKeyBytes: 1184;
+  secretKeyBytes: 2400;
+  seedBytes: 64;
+  ciphertextBytes: 1088;
+  sharedSecretBytes: 32;
+}>;
+/** FIPS 203 modulus check of an encapsulation key. */
+export function checkMlKemPublicKey(publicKey: string | Uint8Array): boolean;
+/** Hex SHA256(ek). */
+export function mlKemKeyId(publicKey: string | Uint8Array): string;
+export function mlKemEncapsulate(publicKey: string | Uint8Array): { kemCiphertext: Uint8Array; sharedSecret: Uint8Array };
+export function mlKemDecapsulate(kemCiphertext: string | Uint8Array, secretKey: string | Uint8Array): Uint8Array;
+export function hkdfSha512(ikm: Uint8Array, salt: Uint8Array | undefined, info: Uint8Array | undefined, length: number): Uint8Array;
+/** BIP39 seed (PBKDF2-HMAC-SHA512, 2048 rounds) of a normalized mnemonic. */
+export function bip39Seed(mnemonic: string, passphrase?: string): Uint8Array;
+export interface DepinReceiveKeys {
+  suite: 'ML-KEM-768';
+  address: string;
+  /** Hex dest_id of the address. */
+  destId: string;
+  keyId: string;
+  /** Hex encapsulation key. */
+  publicKey: string;
+  /** dk: secret, keep in memory only. */
+  secretKey: Uint8Array;
+  /** Set for mnemonics of fewer than 24 words. */
+  warning: string | null;
+}
+/** The receive/v1 reception key of an address. Regtest needs expectedNetworkHash. */
+export function deriveDepinReceiveKeys(
+  params: { address: string; network?: Network; expectedNetworkHash?: string } & (
+    | { mnemonic: string; passphrase?: string; bip39Seed?: undefined }
+    | { bip39Seed: string | Uint8Array; mnemonic?: undefined; passphrase?: undefined }
+  ),
+): Promise<DepinReceiveKeys>;
+/** Hex `NKEM` registration output script of a reception key. */
+export function buildNkemScript(publicKey: string | Uint8Array): string;
+export function parseNkemScript(script: string | Uint8Array): { suite: 'ML-KEM-768'; publicKey: string; keyId: string } | null;
+export function decodeStrictPqAddress(
+  address: string,
+  network?: Network | null,
+): { type: 'pq'; payload: Uint8Array; network: 'mainnet' | 'test'; recipientId: string };
+/** dest_id: 00 ‖ hash160 (Legacy), 03 ‖ commitment (strict ECDSA), 02 ‖ commitment (strict PQ). */
+export function depinDestinationId(address: string, network?: Network | null): Promise<Uint8Array>;
+/** Witness program of the strict PQ address of an ML-DSA-44 key (1312 bytes, or 0x05 ‖ key). */
+export function strictPqCommitment(publicKey: Uint8Array): Uint8Array;
+export function encodePqAddress(publicKey: Uint8Array, network: Network): string;
+/** Node-compatible message signature of a strict PQ address (Base64, hedged ML-DSA-44). */
+export function signPqMessage(message: string, secretKey: string | Uint8Array, publicKey: string | Uint8Array, address: string): string;
+/** Verifies a message signature of a Legacy, strict ECDSA or strict PQ address; false on malformed input. */
+export function verifyDepinAddressMessage(
+  message: string,
+  signature: string | Uint8Array,
+  address: string,
+  network?: Network | null,
+): Promise<boolean>;
 export {};

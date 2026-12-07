@@ -31,6 +31,23 @@ export const values = [
   depin.validateAndDecryptDepinMessage, depin.validateDepinSectionToken,
   depin.verifyDepinReceivedMessage, depin.verifyDepinReply, depin.verifyRecoverableMessage,
   depin.wifToHex, depin.wrapMessageForServer,
+  // PQ mode (protocol 7)
+  depin.DEPIN_RPC_PROTOCOL_PQ, depin.DEPIN_RPC_PROTOCOLS, depin.DEPIN_ENVELOPE_FORMAT_PQ,
+  depin.DEPIN_KEM_SUITE_NAME, depin.ML_KEM_768, depin.MAX_DEPIN_MESSAGE_WIRE_BYTES_PQ,
+  depin.MAX_DEPIN_SIGNATURE_BYTES_PQ, depin.depinRequestBytesPQ, depin.depinRequestHashPQ,
+  depin.depinRequestKindPQ, depin.buildDepinRpcRequestPreimagePQ, depin.buildDepinRpcResponsePreimagePQ,
+  depin.createDepinRpcRequestPQ, depin.depinOuterHash, depin.depinTransportKeys,
+  depin.encapsulateDepinRequest, depin.sealDepinRpcRequest, depin.verifyDepinReplyPQ,
+  depin.decodeDepinPoolInfoPQ, depin.poolAddressFingerprint, depin.callDepinRpcPQ,
+  depin.getDepinKemKeys, depin.decodeDepinKemKeys, depin.decodeDepinRecipientDirectoryPQ,
+  depin.resolveDepinRecipientsPQ, depin.depinEnvelopeWireLimitPQ, depin.depinMessageContextPQ,
+  depin.sealDepinEnvelopePQ, depin.parseDepinEnvelopePQ, depin.openDepinEnvelopePQ,
+  depin.buildDepinMessagePQ, depin.depinMessageDigestPQ, depin.depinMessageSigningTextPQ,
+  depin.checkMlKemPublicKey, depin.mlKemKeyId, depin.mlKemEncapsulate, depin.mlKemDecapsulate,
+  depin.hkdfSha512, depin.bip39Seed, depin.deriveDepinReceiveKeys, depin.buildNkemScript,
+  depin.parseNkemScript, depin.decodeStrictPqAddress, depin.depinDestinationId,
+  depin.strictPqCommitment, depin.encodePqAddress, depin.signPqMessage,
+  depin.verifyDepinAddressMessage,
 ];
 export const rpc: depin.DepinRpc = { call: async () => ({}) };
 export const signature: string = depin.signRecoverableMessage('probe', '11'.repeat(32));

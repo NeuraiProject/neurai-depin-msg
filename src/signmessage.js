@@ -19,8 +19,19 @@ import { sha256 as nobleSha256 } from '@noble/hashes/sha256';
 import { concatBytes, bytesToHex, normalizeHex, hexToBytes } from './bytes.js';
 import { serializeString } from './serialize.js';
 import { base58Decode } from './base58.js';
+import { ml_dsa44 } from '@noble/post-quantum/ml-dsa';
 import { parsePublicKey } from './keys.js';
-import { decodeStrictEcdsaAddress } from './address.js';
+import { hash160 } from './hash.js';
+import {
+  decodeStrictEcdsaAddress,
+  decodeStrictPqAddress,
+  decodeDepinAddress,
+  serializePqPublicKey,
+  strictPqCommitment,
+  strictEcdsaCommitment,
+} from './address.js';
+import { readCompactSize, writeCompactSize } from './serialize.js';
+import { randomBytes } from './ecies.js';
 import { DepinProtocolError } from './errors.js';
 
 const NEURAI_MESSAGE_MAGIC = 'Neurai Signed Message:\n';
@@ -159,10 +170,13 @@ function neuraiSignedMessageHash(message, address) {
   }
   const data = concatBytes(serializeString(NEURAI_MESSAGE_MAGIC), serializeString(message));
   const original = nobleSha256(nobleSha256(data));
-  if (address && /^(nq|tnq)1/.test(address)) {
-    const { payload } = decodeStrictEcdsaAddress(address);
+  // Strict addresses sign the hash bound to the address (StrictAuthScriptMessageHash):
+  // version 3 for strict ECDSA, version 2 for strict PQ.
+  const strict = address && /^(nq|tnq)1/.test(address) ? [3, decodeStrictEcdsaAddress(address).payload]
+    : address && /^(pq|tpq)1/.test(address) ? [2, decodeStrictPqAddress(address).payload] : null;
+  if (strict) {
     return nobleSha256(
-      nobleSha256(concatBytes(serializeString('Neurai Strict AuthScript Message'), new Uint8Array([3]), payload, original)),
+      nobleSha256(concatBytes(serializeString('Neurai Strict AuthScript Message'), new Uint8Array([strict[0]]), strict[1], original)),
     );
   }
   return original;
@@ -248,9 +262,96 @@ function verifyRecoverableMessage(message, signatureBase64, expectedPublicKey, a
   return parsePublicKey(recoveredHex).pointId === expected.pointId;
 }
 
+// ---------------------------------------------------------------------------
+// Strict PQ (witness v2) message signatures: ML-DSA-44 over the bound hash,
+// serialized with its key (base58.cpp SerializePQMessageSignature):
+//   0x35 ‖ CompactSize(1313) ‖ 0x05 ‖ key (1312) ‖ CompactSize(2420) ‖ signature
+// ---------------------------------------------------------------------------
+
+const PQ_MESSAGE_SIGNATURE_PREFIX = 0x35;
+const PQ_SIGNATURE_BYTES = 2420;
+const PQ_SECRET_KEY_BYTES = 2560;
+
+function signatureBytes(signature) {
+  if (signature instanceof Uint8Array) return signature;
+  return base64Decode(signature);
+}
+
+/** { serializedKey, signature } of a PQ message signature, or null when it is malformed. */
+function decodePqMessageSignature(payload) {
+  try {
+    if (payload[0] !== PQ_MESSAGE_SIGNATURE_PREFIX) return null;
+    const key = readCompactSize(payload, 1);
+    if (key.value !== 1313 || key.offset + key.value > payload.length) return null;
+    const serializedKey = payload.subarray(key.offset, key.offset + key.value);
+    const sig = readCompactSize(payload, key.offset + key.value);
+    if (sig.value !== PQ_SIGNATURE_BYTES || sig.offset + sig.value !== payload.length) return null;
+    if (serializedKey[0] !== 0x05) return null;
+    return { serializedKey, signature: payload.subarray(sig.offset) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Signs `message` for a strict PQ address (`pq1z…` / `tpq1z…`) with its
+ * ML-DSA-44 key, as the node's `signmessage`: the bound hash is signed and the
+ * key travels with the signature. `publicKey` is the 1312-byte key (or 0x05 ‖
+ * key); `address` must be the strict PQ address of that key. Returns Base64.
+ */
+function signPqMessage(message, secretKey, publicKey, address) {
+  const sk = secretKey instanceof Uint8Array ? secretKey : hexToBytes(normalizeHex(secretKey) ?? '');
+  const pk = publicKey instanceof Uint8Array ? publicKey : hexToBytes(normalizeHex(publicKey) ?? '');
+  if (sk.length !== PQ_SECRET_KEY_BYTES) throw new DepinProtocolError('ML-DSA-44 secret key must be 2560 bytes');
+  const serializedKey = serializePqPublicKey(pk);
+  const { payload } = decodeStrictPqAddress(address);
+  if (bytesToHex(strictPqCommitment(serializedKey)) !== bytesToHex(payload))
+    throw new DepinProtocolError('Address is not the strict PQ address of this key');
+  // Hedged signing (FIPS 204 §3.4): fresh randomness, as liboqs in the node.
+  const signature = ml_dsa44.sign(sk, neuraiSignedMessageHash(message, address), undefined, randomBytes(32));
+  return base64Encode(
+    concatBytes(
+      new Uint8Array([PQ_MESSAGE_SIGNATURE_PREFIX]),
+      writeCompactSize(serializedKey.length),
+      serializedKey,
+      writeCompactSize(signature.length),
+      signature,
+    ),
+  );
+}
+
+/**
+ * True when `signature` (Base64 or bytes) is a message signature of `address`
+ * over `message`, as the node's `verifymessage`, for the three DePIN families:
+ * Legacy (compact, plain hash), strict ECDSA (compact, compressed, bound hash)
+ * and strict PQ (ML-DSA-44 with its key, bound hash). Only the address is
+ * needed. Malformed input returns false.
+ */
+async function verifyDepinAddressMessage(message, signature, address, network) {
+  try {
+    const decoded = await decodeDepinAddress(address, network, { allowPQ: true });
+    const bytes = signatureBytes(signature);
+    if (decoded.type === 'pq') {
+      const parsed = decodePqMessageSignature(bytes);
+      if (!parsed) return false;
+      if (bytesToHex(strictPqCommitment(parsed.serializedKey)) !== bytesToHex(decoded.payload)) return false;
+      return ml_dsa44.verify(parsed.serializedKey.subarray(1), neuraiSignedMessageHash(message, address), parsed.signature);
+    }
+    if (bytes.length !== 65) return false;
+    const recovered = parsePublicKey(recoverPublicKeyFromMessage(message, base64Encode(bytes), decoded.type === 'ecdsa' ? address : undefined)).bytes;
+    const id = decoded.type === 'ecdsa' ? strictEcdsaCommitment(recovered) : await hash160(recovered);
+    return bytesToHex(id) === bytesToHex(decoded.payload);
+  } catch {
+    return false;
+  }
+}
+
 export {
   NEURAI_MESSAGE_MAGIC,
   WIF_PREFIX,
+  signPqMessage,
+  verifyDepinAddressMessage,
+  decodePqMessageSignature,
   base64Encode,
   base64Decode,
   decodeWIF,

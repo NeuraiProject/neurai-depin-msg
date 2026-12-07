@@ -128,7 +128,8 @@ import {
   getDepinPoolInfo, submitDepinMessage, verifyDepinReply, openBoundReply,
   signRecoverableMessage, decodeWIF, buildDepinPreimage,
   buildDepinMessageForPool,
-  type DepinRpc, type PoolTrust, type PoolPin, type SenderIdentity,
+  type DepinRpc, type PoolTrust, type PoolPin, type PoolPinPQ, type SenderIdentity,
+  type DepinRpcContext, type DepinRpcContextPQ,
   type VerifiedDepinReply, type ReceiveMessagesResult
 } from '@neuraiproject/neurai-depin-msg';
 
@@ -146,8 +147,20 @@ async function usage(): Promise<void> {
   });
   const digest: Uint8Array = preimage.messageDigest;
   const digestHex: string = preimage.messageDigestHex;
-  const poolInfo = await getDepinPoolInfo({ rpc, serviceId: 'svc', trust, network: 'test' });
+  const found = await getDepinPoolInfo({ rpc, serviceId: 'svc', trust, network: 'test' });
+  // TOFU may land on a pool of either mode (6.0.0): narrow before classic flows
+  if (found.protocol === 7) {
+    const pqPin: PoolPinPQ = found.pin;
+    void pqPin;
+    return;
+  }
+  const poolInfo = found;
   const pin: PoolPin = poolInfo.pin;
+  const keyPinned = await getDepinPoolInfo({ rpc, serviceId: 'svc', trust: { mode: 'pinned', pin }, network: 'test' });
+  const keyContext: DepinRpcContext = keyPinned.context;
+  const pqInfo = await getDepinPoolInfo({ rpc, serviceId: 'svc', trust: { mode: 'address', poolAddress: 'tpq1' }, network: 'test' });
+  const pqContext: DepinRpcContextPQ = pqInfo.context;
+  void [keyContext, pqContext];
   const c = await requestDepinChallenge({
     rpc, identity, token: pin.poolRoot, context: poolInfo.context
   });

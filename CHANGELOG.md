@@ -1,5 +1,22 @@
 # Changelog
 
+## 6.0.0
+
+Add the DePIN PQ mode: RPC protocol 7 and envelope format 4 (Neurai `doc/depin-pq-mode.md`). Use it with neurai-rpc 0.11.x and neurai-rpc-proxy 3.3.x. The classic mode (RPC 6, format 3) works as in 5.0.0.
+
+- The pool is identified by its strict PQ address (ML-DSA-44) and publishes an ML-KEM-768 transport key in its signed descriptor. Authenticated requests are sealed to that key; answers are signed by the pool address and encrypted for the request. Public queries travel in clear.
+- Messages of format 4 encrypt the content key to the registered ML-KEM-768 reception key of each recipient. Legacy, strict ECDSA and strict PQ addresses send and read. The signature is the message signature of the sender address over `DEPIN-MSG-v4|` ‖ hex(digest).
+- `createSoftwareIdentity` takes `addressType: 'pq'` (with `pqSeed`, or `pqSecretKey` and `pqPublicKey`) and `receive` (`{mnemonic, passphrase}`, `{bip39Seed}` or `{kemSecretKey, kemPublicKey}`) for the receive/v1 reception key: `kemPublicKey`, `kemKeyId`, `receiveWarning` and `decapsulate`.
+- New: `getDepinKemKeys`, `resolveDepinRecipientsPQ` (with `verifyKemKey`), `buildDepinMessagePQ`, the format 4 envelope, RPC 7 codec and transport functions, `deriveDepinReceiveKeys`, `buildNkemScript` / `parseNkemScript`, `verifyDepinAddressMessage`, `signPqMessage`, `encodePqAddress` and `depinDestinationId`. `validateAndDecryptDepinMessage` takes `receiver` for format 4.
+- New dependency: `@noble/post-quantum` (ML-KEM-768, ML-DSA-44).
+
+Breaking changes:
+
+- With `trust: {mode: 'tofu'}`, `getDepinPoolInfo` asks protocol 6 first and follows a pool that answers `unsupported_protocol` into protocol 7. The result has a `protocol` field (6 or 7); TypeScript types it as a union for TOFU, so narrow with `result.protocol` before a classic-only flow. Pass `protocol: 6` to keep the 5.0.0 behaviour. With a pin, `trust: {mode: 'key'}` or an explicit protocol, a pool that changed mode fails with `PoolPinMismatchError`.
+- Pins carry `protocol` and `mode`. A PQ pin has `poolAddress` instead of `poolPublicKey`. Pins stored by 5.0.0 are read as classic.
+- `parseDepinMessage` accepts format 4 messages up to 81,920 bytes and reports `format`. `decodeDepinAddress` takes `{allowPQ}` and its error for witness addresses changed text.
+- The flow functions (`callDepinRpc`, `requestDepinChallenge`, `receiveDepinMessages`, `submitDepinMessage`, the section and clear calls) are typed by their context, classic or PQ.
+
 ## 5.0.0
 
 Use RPC 6 with neurai-rpc 0.10.x and proxy 3.2.x. Bootstrap checks the advertised ECIES format. All message, submit and reply envelopes use format 3. Firmware identities must support the new signing domains and context-bound decryption.

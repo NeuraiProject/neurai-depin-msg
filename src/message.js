@@ -18,6 +18,14 @@ import { isWIF, wifToHex, parsePublicKey, privateKeyMatchesPublicKey } from './k
 import { decodeDepinAddress, pubKeyMatchesAddress } from './address.js';
 import { eciesEncrypt, serializeEciesMessage, deserializeEciesMessage } from './ecies.js';
 import { validateDepinSectionToken } from './scope.js';
+import {
+  MAX_DEPIN_MESSAGE_WIRE_BYTES_PQ,
+  MAX_DEPIN_SIGNATURE_BYTES_PQ,
+  isDepinEnvelopePQ,
+  parseDepinEnvelopePQ,
+  depinMessageContextPQ,
+} from './envelope-pq.js';
+import { depinMessageDigestPQ, verifyDepinMessageSignaturePQ } from './message-pq.js';
 
 // Core limits (depinmsgpool.h)
 const MAX_DEPIN_RECIPIENTS = 50;
@@ -58,7 +66,10 @@ function buildPreimageBytes({ token, senderAddress, timestamp, messageTypeByte, 
 }
 
 async function computeDepinMessageHashBytes(fields, options) {
-  const context = messageContext(fields, expectedDepinNetwork(options.network, options.expectedNetworkHash));
+  const genesis = expectedDepinNetwork(options.network, options.expectedNetworkHash);
+  if (isDepinEnvelopePQ(fields.encryptedPayload))
+    return depinMessageDigestPQ(depinMessageContextPQ(fields, genesis), fields.encryptedPayload);
+  const context = messageContext(fields, genesis);
   return doubleSha256(concatBytes(context, serializeVector(fields.encryptedPayload)));
 }
 
@@ -275,7 +286,7 @@ async function assembleDepinMessage(params, signatureHexOrBytes) {
  * plus the computed message hash (byte-reversed hex, as displayed by Core).
  */
 async function parseDepinMessage(hexOrBytes, options = {}) {
-  const { maxPayloadBytes = 114 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS } = options;
+  const classicPayloadLimit = options.maxPayloadBytes ?? 114 + MAX_DEPIN_MESSAGE_SIZE + 94 * MAX_DEPIN_RECIPIENTS;
 
   let bytes;
   if (hexOrBytes instanceof Uint8Array) {
@@ -286,7 +297,8 @@ async function parseDepinMessage(hexOrBytes, options = {}) {
     bytes = hexToBytes(norm);
   }
 
-  if (bytes.length > 16384) throw new Error('Message exceeds wire limit');
+  // Format 4 (PQ mode) messages are larger: 81,920 bytes at most; format 3, 16,384.
+  if (bytes.length > MAX_DEPIN_MESSAGE_WIRE_BYTES_PQ) throw new Error('Message exceeds wire limit');
   let offset = 0;
   const tokenRes = readString(bytes, offset, 128);
   offset = tokenRes.offset;
@@ -302,9 +314,12 @@ async function parseDepinMessage(hexOrBytes, options = {}) {
     throw new Error('Invalid messageType: 0x' + messageTypeByte.toString(16).padStart(2, '0'));
   }
 
-  const payloadRes = readVector(bytes, offset, maxPayloadBytes);
+  const payloadRes = readVector(bytes, offset, MAX_DEPIN_MESSAGE_WIRE_BYTES_PQ);
   offset = payloadRes.offset;
-  const sigRes = readVector(bytes, offset, 80);
+  const format = isDepinEnvelopePQ(payloadRes.data) ? 4 : 3;
+  if (format === 3 && bytes.length > 16384) throw new Error('Message exceeds wire limit');
+  if (format === 3 && payloadRes.data.length > classicPayloadLimit) throw new Error('Vector: length exceeds limit');
+  const sigRes = readVector(bytes, offset, format === 4 ? MAX_DEPIN_SIGNATURE_BYTES_PQ : 80);
   offset = sigRes.offset;
 
   if (offset !== bytes.length) throw new Error('CDepinMessage: trailing bytes after message');
@@ -316,10 +331,12 @@ async function parseDepinMessage(hexOrBytes, options = {}) {
     messageTypeByte,
     encryptedPayload: payloadRes.data,
   };
-  deserializeEciesMessage(payloadRes.data, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
+  if (format === 4) parseDepinEnvelopePQ(payloadRes.data, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE, maxRecipients: MAX_DEPIN_RECIPIENTS });
+  else deserializeEciesMessage(payloadRes.data, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE });
   const hashBytes = await computeDepinMessageHashBytes(fields, options);
 
   return {
+    format,
     token: fields.token,
     senderAddress: fields.senderAddress,
     timestamp: fields.timestamp,
@@ -428,6 +445,9 @@ async function verifyDepinReceivedMessage(message, options = {}) {
     result.reason = 'hash field does not match computed message hash';
     return result;
   }
+
+  // Format 4: a message signature of the sender address, verified from the address alone
+  if (isDepinEnvelopePQ(norm.encryptedPayload)) return verifyDepinMessageSignaturePQ(norm, options);
 
   if (isPreAuthenticatedSentinel(norm.signature)) {
     result.authentication = 'gateway-preauthenticated';

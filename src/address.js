@@ -1,6 +1,7 @@
-/** Neurai Legacy P2PKH and strict ECDSA v3 address identities.
- * decodeP2PKHAddress remains the Legacy-only utility; decodeDepinAddress
- * accepts both supported families. Generic AuthScript and PQ are excluded.
+/** Neurai Legacy P2PKH, strict ECDSA (witness v3) and strict PQ (witness v2)
+ * address identities. decodeP2PKHAddress remains the Legacy-only utility;
+ * decodeDepinAddress accepts Legacy and strict ECDSA, and strict PQ with
+ * `allowPQ` (the PQ mode, protocol 7). Generic AuthScript is excluded.
  */
 
 import { base58CheckDecode } from './base58.js';
@@ -16,7 +17,7 @@ const P2PKH_PREFIX = {
 };
 
 const WITNESS_ADDRESS_ERROR =
-  'This decoder requires a Legacy P2PKH address; use decodeDepinAddress for Legacy or strict ECDSA. Generic AuthScript and PQ messaging are unsupported';
+  'This decoder requires a Legacy P2PKH address; use decodeDepinAddress for Legacy or strict ECDSA (strict PQ with allowPQ, protocol 7 only). Generic AuthScript is unsupported';
 
 // Bech32 / Bech32m (BIP-173 / BIP-350), only as far as needed to recognise a
 // Neurai witness address and give a clear error instead of a Base58 one.
@@ -161,17 +162,40 @@ function convertBits(data, from, to, pad) {
   return new Uint8Array(out);
 }
 
+const AUTHSCRIPT_TAG = sha256Sync(new TextEncoder().encode('NeuraiAuthScript'));
+const OP_TRUE_HASH = sha256Sync(new Uint8Array([0x51]));
+const PQ_PUBLIC_KEY_BYTES = 1312;
+const PQ_SERIALIZED_KEY_PREFIX = 0x05;
+
+/** AuthScript commitment of the default template: TaggedHash(version ‖ authType ‖ HASH160(key) ‖ SHA256(OP_TRUE)). */
+function authScriptCommitment(version, authType, serializedKey) {
+  return sha256Sync(
+    concatBytes(AUTHSCRIPT_TAG, AUTHSCRIPT_TAG, new Uint8Array([version, authType]), ripemd160(sha256Sync(serializedKey)), OP_TRUE_HASH),
+  );
+}
+
 function strictEcdsaCommitment(publicKey) {
   if (!(publicKey instanceof Uint8Array) || publicKey.length !== 33 || ![2, 3].includes(publicKey[0])) {
     throw new Error('Strict ECDSA requires a compressed public key');
   }
-  const tag = sha256Sync(new TextEncoder().encode('NeuraiAuthScript'));
-  return sha256Sync(concatBytes(tag, tag, new Uint8Array([3, 2]), ripemd160(sha256Sync(publicKey)), sha256Sync(new Uint8Array([0x51]))));
+  return authScriptCommitment(3, 2, publicKey);
 }
 
-function encodeEcdsaAddress(publicKey, network) {
-  const hrp = normalizeNetwork(network) === 'mainnet' ? 'nq' : 'tnq';
-  const data = [3, ...convertBits(strictEcdsaCommitment(publicKey), 8, 5, true)];
+/** The node serialization of an ML-DSA-44 key: 0x05 ‖ the 1312-byte key. Accepts either form. */
+function serializePqPublicKey(publicKey) {
+  if (!(publicKey instanceof Uint8Array)) throw new Error('PQ public key must be bytes');
+  if (publicKey.length === PQ_PUBLIC_KEY_BYTES) return concatBytes(new Uint8Array([PQ_SERIALIZED_KEY_PREFIX]), publicKey);
+  if (publicKey.length === PQ_PUBLIC_KEY_BYTES + 1 && publicKey[0] === PQ_SERIALIZED_KEY_PREFIX) return publicKey;
+  throw new Error('PQ public key must be the 1312-byte ML-DSA-44 key, optionally prefixed by 0x05');
+}
+
+/** Witness program of the strict PQ address (witness v2) of an ML-DSA-44 key. */
+function strictPqCommitment(publicKey) {
+  return authScriptCommitment(2, 1, serializePqPublicKey(publicKey));
+}
+
+function encodeWitnessAddress(hrp, version, program) {
+  const data = [version, ...convertBits(program, 8, 5, true)];
   const expanded = [...hrp]
     .map((c) => c.charCodeAt(0) >>> 5)
     .concat(
@@ -183,7 +207,23 @@ function encodeEcdsaAddress(publicKey, network) {
   return hrp + '1' + data.map((v) => BECH32_CHARSET[v]).join('');
 }
 
-async function decodeDepinAddress(address, network) {
+function encodeEcdsaAddress(publicKey, network) {
+  return encodeWitnessAddress(normalizeNetwork(network) === 'mainnet' ? 'nq' : 'tnq', 3, strictEcdsaCommitment(publicKey));
+}
+
+/** Strict PQ address (`pq1z…` / `tpq1z…`) of an ML-DSA-44 public key. */
+function encodePqAddress(publicKey, network) {
+  return encodeWitnessAddress(normalizeNetwork(network) === 'mainnet' ? 'pq' : 'tpq', 2, strictPqCommitment(publicKey));
+}
+
+/**
+ * Decodes a DePIN address: Legacy P2PKH or strict ECDSA, and strict PQ when
+ * `options.allowPQ` is set (the PQ mode). Returns { type, payload, network,
+ * recipientId }: `type` is 'legacy' | 'ecdsa' | 'pq'; `recipientId` is the
+ * format 3 map key (hash160 hex for Legacy, '03' ‖ commitment for ECDSA) and
+ * '02' ‖ commitment for PQ. Format 4 uses depinDestinationId.
+ */
+async function decodeDepinAddress(address, network, options = {}) {
   try {
     const decoded = await decodeP2PKHAddress(address, network);
     return { ...decoded, type: 'legacy', recipientId: bytesToHex(decoded.payload) };
@@ -191,17 +231,24 @@ async function decodeDepinAddress(address, network) {
     try {
       return decodeStrictEcdsaAddress(address, network);
     } catch {
+      if (options.allowPQ) {
+        try {
+          return decodeStrictPqAddress(address, network);
+        } catch {
+          throw legacyError;
+        }
+      }
       throw legacyError;
     }
   }
 }
 
-function decodeStrictEcdsaAddress(address, network) {
-  if (typeof address !== 'string' || address !== address.toLowerCase() || address.length > 64)
-    throw new Error('Unsupported DePIN address; use Legacy or strict ECDSA');
+function decodeStrictAddress(address, network, family) {
+  const unsupported = family.version === 3 ? 'Unsupported DePIN address; use Legacy or strict ECDSA' : 'Not a strict PQ address';
+  if (typeof address !== 'string' || address !== address.toLowerCase() || address.length > 64) throw new Error(unsupported);
   const witness = inspectWitnessAddress(address);
-  if (!witness || !['nq', 'tnq'].includes(witness.hrp) || witness.witnessVersion !== 3 || !witness.checksumValid)
-    throw new Error('Unsupported DePIN address; use Legacy or strict ECDSA');
+  if (!witness || !family.hrps.includes(witness.hrp) || witness.witnessVersion !== family.version || !witness.checksumValid)
+    throw new Error(unsupported);
   const hrp = witness.hrp;
   const raw = [...address.slice(hrp.length + 1)].map((c) => BECH32_CHARSET.indexOf(c));
   const expanded = [...hrp]
@@ -210,12 +257,31 @@ function decodeStrictEcdsaAddress(address, network) {
       [0],
       [...hrp].map((c) => c.charCodeAt(0) & 31),
     );
-  if (bech32Polymod(expanded.concat(raw)) !== BECH32M_CONST) throw new Error('Strict ECDSA requires Bech32m');
+  if (bech32Polymod(expanded.concat(raw)) !== BECH32M_CONST) throw new Error(family.name + ' requires Bech32m');
   const payload = convertBits(raw.slice(1, -6), 5, 8, false);
-  if (payload.length !== 32) throw new Error('Strict ECDSA commitment must be 32 bytes');
-  const net = hrp === 'nq' ? 'mainnet' : 'test';
+  if (payload.length !== 32) throw new Error(family.name + ' commitment must be 32 bytes');
+  const net = hrp === family.hrps[0] ? 'mainnet' : 'test';
   if (network != null && normalizeNetwork(network) !== net) throw new Error('Address network mismatch');
-  return { type: 'ecdsa', payload, network: net, recipientId: '03' + bytesToHex(payload) };
+  return { type: family.type, payload, network: net, recipientId: bytesToHex(new Uint8Array([family.version])) + bytesToHex(payload) };
+}
+
+function decodeStrictEcdsaAddress(address, network) {
+  return decodeStrictAddress(address, network, { type: 'ecdsa', name: 'Strict ECDSA', version: 3, hrps: ['nq', 'tnq'] });
+}
+
+/** Decodes a strict PQ address (witness v2, Bech32m `pq` / `tpq`). */
+function decodeStrictPqAddress(address, network) {
+  return decodeStrictAddress(address, network, { type: 'pq', name: 'Strict PQ', version: 2, hrps: ['pq', 'tpq'] });
+}
+
+/**
+ * dest_id of an address in the PQ mode (format 4, §2): `00 ‖ hash160` (21
+ * bytes) for Legacy, `03 ‖ commitment` for strict ECDSA, `02 ‖ commitment`
+ * for strict PQ (33 bytes). Returns bytes.
+ */
+async function depinDestinationId(address, network) {
+  const decoded = await decodeDepinAddress(address, network, { allowPQ: true });
+  return concatBytes(new Uint8Array([decoded.type === 'legacy' ? 0 : decoded.type === 'pq' ? 2 : 3]), decoded.payload);
 }
 
 export {
@@ -224,7 +290,12 @@ export {
   decodeP2PKHAddress,
   decodeDepinAddress,
   decodeStrictEcdsaAddress,
+  decodeStrictPqAddress,
+  depinDestinationId,
   strictEcdsaCommitment,
+  strictPqCommitment,
+  serializePqPublicKey,
   encodeEcdsaAddress,
+  encodePqAddress,
   pubKeyMatchesAddress,
 };

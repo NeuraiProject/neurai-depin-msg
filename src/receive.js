@@ -22,6 +22,14 @@ import {
   verifyDepinReceivedMessage,
 } from './message.js';
 import { matchesDepinSection } from './scope.js';
+import { depinDestinationId } from './address.js';
+import {
+  isDepinEnvelopePQ,
+  parseDepinEnvelopePQ,
+  openDepinEnvelopePQ,
+  depinMessageContextPQ,
+  depinEnvelopeWireLimitPQ,
+} from './envelope-pq.js';
 
 const DEFAULT_LIMITS = {
   maxMessages: DEPIN_RECEIVE_MAX_LIMIT,
@@ -82,12 +90,17 @@ async function decryptDepinReceivedMessage(message, privateKey, options) {
  *
  * Protocol 2: the protocol-1 pre-authenticated gateway sentinel (65 zero
  * bytes in place of the signature) is ALWAYS rejected — no policy option.
+ *
+ * Format 4 (PQ mode): the signature is checked against the sender address
+ * alone, and the envelope opens with `receiver` = { address, kemPublicKey,
+ * decapsulate(kemCiphertext) } (a PQ identity) or with `openPayload`.
  */
 async function validateAndDecryptDepinMessage(message, options = {}) {
   const {
     network,
     privateKey = null,
     openPayload = null,
+    receiver = null,
     requestedToken = null,
     limits = {},
     senderPubKey = null,
@@ -125,6 +138,7 @@ async function validateAndDecryptDepinMessage(message, options = {}) {
     result.reason = 'empty encrypted payload';
     return result;
   }
+  if (isDepinEnvelopePQ(norm.encryptedPayload)) return validateAndDecryptPQ(message, norm, result, options);
   if (norm.encryptedPayload.length > effLimits.maxPayloadBytes) {
     result.reason = 'encrypted payload exceeds limit of ' + effLimits.maxPayloadBytes + ' bytes';
     return result;
@@ -198,6 +212,63 @@ async function validateAndDecryptDepinMessage(message, options = {}) {
     }
   }
 
+  return result;
+}
+
+async function validateAndDecryptPQ(message, norm, result, options) {
+  const { network, openPayload = null, receiver = null, requestedToken = null, limits = {} } = options;
+  const maxPayloadBytes = limits.maxPayloadBytes ?? depinEnvelopeWireLimitPQ(MAX_DEPIN_MESSAGE_SIZE, MAX_DEPIN_RECIPIENTS);
+  if (norm.encryptedPayload.length > maxPayloadBytes) {
+    result.reason = 'encrypted payload exceeds limit of ' + maxPayloadBytes + ' bytes';
+    return result;
+  }
+  if (requestedToken !== null && !matchesDepinSection(norm.token, requestedToken)) {
+    result.reason = "message token '" + norm.token + "' is outside requested scope '" + requestedToken + "'";
+    return result;
+  }
+  let envelope;
+  try {
+    envelope = parseDepinEnvelopePQ(norm.encryptedPayload, { maxPlaintext: MAX_DEPIN_MESSAGE_SIZE, maxRecipients: MAX_DEPIN_RECIPIENTS });
+  } catch (error) {
+    result.reason = error.message;
+    return result;
+  }
+  // The pool does not serve sender_pubkey_hex for format 4: the signature carries or recovers the key.
+  const verification = await verifyDepinReceivedMessage(message, { expectedNetworkHash: options.expectedNetworkHash, network });
+  result.hash = verification.hash;
+  result.signatureValid = verification.signatureValid;
+  result.authentication = verification.authentication;
+  result.senderPubKey = null;
+  result.format = 4;
+  if (!verification.signatureValid) {
+    result.reason = verification.reason || 'signature verification failed';
+    return result;
+  }
+  result.ok = true;
+  if (receiver === null && openPayload === null) {
+    if (options.privateKey) throw new Error('A format 4 envelope opens with options.receiver (an ML-KEM-768 reception key), not privateKey');
+    return result;
+  }
+  if (receiver === null && typeof openPayload !== 'function') throw new Error('options.openPayload must be a function');
+  let context;
+  try {
+    context = depinMessageContextPQ(norm, expectedDepinNetwork(network, options.expectedNetworkHash));
+  } catch (e) {
+    result.ok = false;
+    result.reason = 'Invalid decryption parameters: ' + e.message;
+    return result;
+  }
+  try {
+    let out;
+    if (receiver !== null) {
+      const destId = await depinDestinationId(receiver.address, network);
+      out = await openDepinEnvelopePQ(envelope, { destId, publicKey: receiver.kemPublicKey, decapsulate: receiver.decapsulate, secretKey: receiver.kemSecretKey }, context);
+    } else out = await openPayload(norm.encryptedPayload, context);
+    if (out !== null && out !== undefined) result.plaintext = typeof out === 'string' ? out : new TextDecoder().decode(out);
+  } catch {
+    result.ok = false;
+    result.reason = 'Envelope authentication failed';
+  }
   return result;
 }
 

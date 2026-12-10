@@ -285,8 +285,16 @@ async function requestDepinChallenge(params) {
   const { body, context } = await callDepinRpc({ ...params, method: 'depinchallenge', args: { type } });
   return { ...decodeChallengeResult(body, type), context };
 }
+/**
+ * How a PQ reader opens format 4: with its reception key (`decapsulate`), or,
+ * for a device that keeps the whole open on chip, with
+ * `openPayload(payloadBytes, context, header)`.
+ */
+function pqOpenerOf(identity) {
+  return typeof identity?.decapsulate !== 'function' && typeof identity?.openPayload === 'function' ? 'openPayload' : 'decapsulate';
+}
 async function receiveDepinMessages(params) {
-  if (isPqContext(params.context)) assertIdentityCapabilities(params.identity, ['signMessage', 'decapsulate']);
+  if (isPqContext(params.context)) assertIdentityCapabilities(params.identity, ['signMessage', pqOpenerOf(params.identity)]);
   const sequence = params.mode !== 'timestamp';
   const method = sequence ? 'depinreceiveseq' : 'depinreceivemsg';
   const args = sequence
@@ -330,7 +338,9 @@ async function receiveDepinMessages(params) {
     network: params.network,
     expectedNetworkHash: context.network,
     ...(pq
-      ? { receiver: params.identity }
+      ? pqOpenerOf(params.identity) === 'decapsulate'
+        ? { receiver: params.identity }
+        : { openPayload: (bytes, envelopeContext, header) => params.identity.openPayload(bytes, envelopeContext, header) }
       : { openPayload: (bytes, envelopeContext) => params.identity.openReply(bytesToHex(bytes), envelopeContext) }),
     requestedToken: params.requestedToken ?? params.token,
     resolveSenderPubKey: params.resolveSenderPubKey,

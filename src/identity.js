@@ -172,7 +172,7 @@ function createPqIdentity({ pqSeed, pqSecretKey, pqPublicKey, network, address, 
 
 /**
  * Asserts an identity object provides the listed capabilities
- * ('signMessage' | 'signDigest' | 'openReply' | 'decapsulate') plus a valid
+ * ('signMessage' | 'signDigest' | 'openReply' | 'decapsulate' | 'openPayload') plus a valid
  * address. 'decapsulate' also requires `kemPublicKey`.
  * Throws DepinCapabilityError BEFORE any network use otherwise.
  */

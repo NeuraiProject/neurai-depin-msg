@@ -1399,7 +1399,9 @@ async function buildDepinMessagePQ(params) {
     senderAddress,
     timestamp,
     messageType: type.byte,
-    digest: bytesToHex(digest)
+    digest: bytesToHex(digest),
+    // A device rebuilds the digest from the header and this payload before it signs
+    encryptedPayload: bytesToHex(encryptedPayload)
   });
   if (!await verifyDepinAddressMessage(signingText, signatureBase64, senderAddress, network))
     throw new DepinProtocolError("signMessage returned an invalid message signature for the sender address");
@@ -1983,7 +1985,7 @@ async function validateAndDecryptDepinMessage(message, options = {}) {
       return result;
     }
     try {
-      const out = key === null ? await openPayload(norm.encryptedPayload, ctx) : await eciesDecrypt(envelope, key, ctx);
+      const out = key === null ? await openPayload(norm.encryptedPayload, ctx, headerOf(norm)) : await eciesDecrypt(envelope, key, ctx);
       if (out !== null && out !== void 0) {
         result.plaintext = typeof out === "string" ? out : new TextDecoder().decode(out);
       }
@@ -1993,6 +1995,14 @@ async function validateAndDecryptDepinMessage(message, options = {}) {
     }
   }
   return result;
+}
+function headerOf(norm) {
+  return Object.freeze({
+    token: norm.token,
+    senderAddress: norm.senderAddress,
+    timestamp: norm.timestamp,
+    messageType: norm.messageTypeByte
+  });
 }
 async function validateAndDecryptPQ(message, norm, result, options) {
   const { network, openPayload = null, receiver = null, requestedToken = null, limits = {} } = options;
@@ -2041,9 +2051,10 @@ async function validateAndDecryptPQ(message, norm, result, options) {
     if (receiver !== null) {
       const destId = await depinDestinationId(receiver.address, network);
       out = await openDepinEnvelopePQ(envelope, { destId, publicKey: receiver.kemPublicKey, decapsulate: receiver.decapsulate, secretKey: receiver.kemSecretKey }, context);
-    } else out = await openPayload(norm.encryptedPayload, context);
+    } else out = await openPayload(norm.encryptedPayload, context, headerOf(norm));
     if (out !== null && out !== void 0) result.plaintext = typeof out === "string" ? out : new TextDecoder().decode(out);
-  } catch {
+  } catch (error) {
+    if (receiver === null && error?.code !== "DEPIN_REPLY_DECRYPT") throw error;
     result.ok = false;
     result.reason = "Envelope authentication failed";
   }
@@ -3245,8 +3256,11 @@ async function requestDepinChallenge(params) {
   const { body, context } = await callDepinRpc({ ...params, method: "depinchallenge", args: { type } });
   return { ...decodeChallengeResult(body, type), context };
 }
+function pqOpenerOf(identity) {
+  return typeof identity?.decapsulate !== "function" && typeof identity?.openPayload === "function" ? "openPayload" : "decapsulate";
+}
 async function receiveDepinMessages(params) {
-  if (isPqContext(params.context)) assertIdentityCapabilities(params.identity, ["signMessage", "decapsulate"]);
+  if (isPqContext(params.context)) assertIdentityCapabilities(params.identity, ["signMessage", pqOpenerOf(params.identity)]);
   const sequence = params.mode !== "timestamp";
   const method = sequence ? "depinreceiveseq" : "depinreceivemsg";
   const args = sequence ? {
@@ -3277,7 +3291,7 @@ async function receiveDepinMessages(params) {
   const decoded = await decodeDepinReceiveResponse(body, {
     network: params.network,
     expectedNetworkHash: context.network,
-    ...pq ? { receiver: params.identity } : { openPayload: (bytes, envelopeContext) => params.identity.openReply(bytesToHex(bytes), envelopeContext) },
+    ...pq ? pqOpenerOf(params.identity) === "decapsulate" ? { receiver: params.identity } : { openPayload: (bytes, envelopeContext, header) => params.identity.openPayload(bytes, envelopeContext, header) } : { openPayload: (bytes, envelopeContext) => params.identity.openReply(bytesToHex(bytes), envelopeContext) },
     requestedToken: params.requestedToken ?? params.token,
     resolveSenderPubKey: params.resolveSenderPubKey,
     limits: params.limits

@@ -114,6 +114,8 @@ async function buildDepinMessagePQ(params) {
     timestamp,
     messageType: type.byte,
     digest: bytesToHex(digest),
+    // A device rebuilds the digest from the header and this payload before it signs
+    encryptedPayload: bytesToHex(encryptedPayload),
   });
   if (!(await verifyDepinAddressMessage(signingText, signatureBase64, senderAddress, network)))
     throw new DepinProtocolError('signMessage returned an invalid message signature for the sender address');

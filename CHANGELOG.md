@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.0.1
+
+External PQ readers: an identity that keeps its reception key inside a device can take part in the PQ mode without handing out the key or any shared secret.
+
+- `signMessage` for a format 4 message also receives `encryptedPayload` (hex). With the header fields it gives the digest, so a signer can rebuild what it signs instead of trusting the host's `digest`.
+- A PQ identity can open format 4 with `openPayload(payloadBytes, context, header)` instead of `decapsulate`. `receiveDepinMessages` uses it when `decapsulate` is absent; `header` is the signed `{ token, senderAddress, timestamp, messageType }`, from which a device derives the envelope context itself. `validateAndDecryptDepinMessage` passes the header to `openPayload` as a third argument for both formats.
+- For format 4, `openPayload` returns null when the envelope has no entry for the reader and throws an error with `code: 'DEPIN_REPLY_DECRYPT'` when it does not authenticate (the message comes back with `ok: false`). Any other error thrown by `openPayload` now aborts the receive instead of failing the message, so a device that drops its session, hits its rate limit or loses the link never makes a cursor skip messages it did not read.
+- `assertIdentityCapabilities` knows `openPayload`. Types: `OpenPayload`, `DepinEnvelopeHeader`, and `DepinReaderFor` accepts either opener.
+
 ## 6.0.0
 
 Add the DePIN PQ mode: RPC protocol 7 and envelope format 4 (Neurai `doc/depin-pq-mode.md`). Use it with neurai-rpc 0.11.x and neurai-rpc-proxy 3.3.x. The classic mode (RPC 6, format 3) works as in 5.0.0.

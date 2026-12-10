@@ -201,7 +201,7 @@ async function validateAndDecryptDepinMessage(message, options = {}) {
     }
     try {
       const out = key === null
-        ? await openPayload(norm.encryptedPayload, ctx)
+        ? await openPayload(norm.encryptedPayload, ctx, headerOf(norm))
         : await eciesDecrypt(envelope, key, ctx);
       if (out !== null && out !== undefined) {
         result.plaintext = typeof out === 'string' ? out : new TextDecoder().decode(out);
@@ -213,6 +213,16 @@ async function validateAndDecryptDepinMessage(message, options = {}) {
   }
 
   return result;
+}
+
+/** The signed header an external opener needs to derive the envelope context itself. */
+function headerOf(norm) {
+  return Object.freeze({
+    token: norm.token,
+    senderAddress: norm.senderAddress,
+    timestamp: norm.timestamp,
+    messageType: norm.messageTypeByte,
+  });
 }
 
 async function validateAndDecryptPQ(message, norm, result, options) {
@@ -263,9 +273,13 @@ async function validateAndDecryptPQ(message, norm, result, options) {
     if (receiver !== null) {
       const destId = await depinDestinationId(receiver.address, network);
       out = await openDepinEnvelopePQ(envelope, { destId, publicKey: receiver.kemPublicKey, decapsulate: receiver.decapsulate, secretKey: receiver.kemSecretKey }, context);
-    } else out = await openPayload(norm.encryptedPayload, context);
+    } else out = await openPayload(norm.encryptedPayload, context, headerOf(norm));
     if (out !== null && out !== undefined) result.plaintext = typeof out === 'string' ? out : new TextDecoder().decode(out);
-  } catch {
+  } catch (error) {
+    // An external opener (a device) fails a message only with the decryption
+    // error code; anything else (link lost, session ended, rate limit) aborts
+    // the receive, so a cursor never moves past messages that were not read.
+    if (receiver === null && error?.code !== 'DEPIN_REPLY_DECRYPT') throw error;
     result.ok = false;
     result.reason = 'Envelope authentication failed';
   }

@@ -325,3 +325,89 @@ test('format 4 messages: tampering, signature and served shape', async () => {
   assert.equal(received.messages[0].ok, false);
   assert.ok(info.context.protocol === 7 && pool.rpc.calls.length > 0);
 });
+
+test('an external reader: signs from the payload and opens with the header, never handing out dk', async () => {
+  const { people, pool, info } = await setup();
+  const { context } = info;
+  const soft = people.ecdsa;
+  const destId = await lib.depinDestinationId(soft.address, 'test');
+  const seen = { signed: [], opened: [] };
+  // What a device does: rebuild every preimage from structured fields, keep dk inside.
+  const device = Object.freeze({
+    address: soft.address,
+    kemPublicKey: soft.kemPublicKey,
+    signMessage: async (text, info) => {
+      if (info.kind === 'message') {
+        const fields = { token: info.token, senderAddress: info.senderAddress, timestamp: info.timestamp, messageTypeByte: info.messageType };
+        const digest = lib.depinMessageDigestPQ(lib.depinMessageContextPQ(fields, info.expectedNetworkHash), Buffer.from(info.encryptedPayload, 'hex'));
+        assert.equal(text, 'DEPIN-MSG-v4|' + Buffer.from(digest).toString('hex'));
+        assert.equal(info.digest, Buffer.from(digest).toString('hex'));
+      }
+      seen.signed.push(info.kind);
+      return soft.signMessage(text, info);
+    },
+    openPayload: async (payload, envelopeContext, header) => {
+      const fields = { ...header, messageTypeByte: header.messageType };
+      assert.ok(Object.isFrozen(header));
+      assert.deepEqual(lib.depinMessageContextPQ(fields, GENESIS), envelopeContext);
+      seen.opened.push(header.senderAddress);
+      return lib.openDepinEnvelopePQ(payload, { destId, publicKey: soft.kemPublicKey, decapsulate: soft.decapsulate }, envelopeContext);
+    },
+  });
+  assert.throws(() => lib.assertIdentityCapabilities({ address: soft.address, signMessage() {} }, ['openPayload']), lib.DepinCapabilityError);
+
+  const built = await lib.buildDepinMessageForPool({
+    rpc: pool.rpc,
+    context,
+    identity: device,
+    token: '&PQMSG',
+    timestamp: 1765000200,
+    messageType: 'group',
+    message: 'desde el dispositivo',
+    maxRecipients: info.info.maxrecipients,
+    network: 'test',
+  });
+  await lib.submitDepinMessage({ rpc: pool.rpc, context, identity: device, messageHex: built.hex });
+  // A private message between two others carries no entry for the device
+  const other = await lib.buildDepinMessageForPool({
+    rpc: pool.rpc,
+    context,
+    identity: people.legacy,
+    token: '&PQMSG',
+    timestamp: 1765000201,
+    messageType: 'private',
+    message: 'no es para ti',
+    selectedAddresses: [people.pq.address],
+    maxRecipients: info.info.maxrecipients,
+    network: 'test',
+  });
+  await lib.submitDepinMessage({ rpc: pool.rpc, context, identity: people.legacy, messageHex: other.hex });
+
+  const { challenge } = await lib.requestDepinChallenge({ rpc: pool.rpc, context, identity: device, token: '&PQMSG' });
+  const received = await lib.receiveDepinMessages({ rpc: pool.rpc, context, identity: device, token: '&PQMSG', challenge, mode: 'timestamp', network: 'test' });
+  assert.deepEqual(
+    received.messages.map((m) => [m.ok, m.plaintext]),
+    [[true, 'desde el dispositivo'], [true, null]],
+  );
+  assert.deepEqual(seen.opened, [soft.address, people.legacy.address]);
+  assert.deepEqual(seen.signed, ['message', 'rpc', 'rpc', 'rpc']);
+  // A failure the device reports as not authentic fails only that message; any
+  // other failure (the session ended, the link dropped) aborts the whole receive.
+  const failing = (error) => Object.freeze({ ...device, openPayload: async () => { throw error; } });
+  const fresh = (await lib.requestDepinChallenge({ rpc: pool.rpc, context, identity: device, token: '&PQMSG' })).challenge;
+  const forged = await lib.receiveDepinMessages({
+    rpc: pool.rpc, context, identity: failing(Object.assign(new Error('not_authentic'), { code: 'DEPIN_REPLY_DECRYPT' })),
+    token: '&PQMSG', challenge: fresh, mode: 'timestamp', network: 'test',
+  });
+  assert.deepEqual(forged.messages.map((m) => [m.ok, m.reason]), [[false, 'Envelope authentication failed'], [false, 'Envelope authentication failed']]);
+  const again = (await lib.requestDepinChallenge({ rpc: pool.rpc, context, identity: device, token: '&PQMSG' })).challenge;
+  await assert.rejects(
+    lib.receiveDepinMessages({ rpc: pool.rpc, context, identity: failing(new Error('Device error: session_required')), token: '&PQMSG', challenge: again, mode: 'timestamp', network: 'test' }),
+    /session_required/,
+  );
+  // Without either opener the flow stops before any request
+  await assert.rejects(
+    lib.receiveDepinMessages({ rpc: pool.rpc, context, identity: { address: soft.address, signMessage: device.signMessage }, token: '&PQMSG', challenge, network: 'test' }),
+    lib.DepinCapabilityError,
+  );
+});

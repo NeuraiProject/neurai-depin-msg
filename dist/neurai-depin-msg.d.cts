@@ -141,15 +141,30 @@ export interface ReceiveLimits {
 
 export interface ValidateAndDecryptOptions extends VerifyOptions {
   privateKey?: string | null;
-  /** External ECIES opener (hardware): receives the raw payload bytes and
-   *  returns plaintext, or null when the key is not among the recipients. */
-  openPayload?: ((payloadBytes: Uint8Array, context: Uint8Array) => Promise<Uint8Array | string | null> | Uint8Array | string | null) | null;
+  /** External opener (hardware): receives the raw payload bytes, the envelope
+   *  context and the signed header, and returns plaintext, or null when the key
+   *  is not among the recipients. Format 3 and format 4. */
+  openPayload?: OpenPayload | null;
   requestedToken?: string | null;
   limits?: ReceiveLimits;
   /** Format 4 (PQ mode): the reception key of the reader. Give `decapsulate`
    *  (a device keeps dk) or `kemSecretKey`. `privateKey` does not open format 4. */
   receiver?: DepinPqReceiver | null;
 }
+
+/** The signed header of a received message: what a device needs to derive the envelope context itself. */
+export interface DepinEnvelopeHeader {
+  token: string;
+  senderAddress: string;
+  timestamp: number;
+  /** 1 private, 2 group. */
+  messageType: number;
+}
+export type OpenPayload = (
+  payloadBytes: Uint8Array,
+  context: Uint8Array,
+  header: DepinEnvelopeHeader,
+) => Promise<Uint8Array | string | null> | Uint8Array | string | null;
 
 export interface DepinPqReceiver {
   /** The reader's address (Legacy, strict ECDSA or strict PQ): its dest_id selects the entry. */
@@ -693,6 +708,8 @@ export interface DepinMessageSigningContextPQ {
   timestamp: number;
   messageType: number;
   digest: string;
+  /** Hex format 4 envelope: with the header fields it gives the digest. */
+  encryptedPayload: string;
 }
 export interface DepinMessageSigningContext {
   kind: 'message';
@@ -734,6 +751,14 @@ export interface PqModeIdentity {
   signMessage: SignMessage;
   kemPublicKey?: string;
   decapsulate?: (kemCiphertext: Uint8Array) => Promise<Uint8Array> | Uint8Array;
+  /**
+   * Opens a format 4 envelope without handing out the shared secret (a device
+   * that keeps the whole open on chip). Used when `decapsulate` is absent.
+   * Return null when the envelope has no entry for the identity. Throw an error
+   * with `code: 'DEPIN_REPLY_DECRYPT'` (as DepinReplyDecryptionError has) when
+   * it does not authenticate; any other error aborts the receive.
+   */
+  openPayload?: OpenPayload;
 }
 export interface PqIdentity {
   address: string;
@@ -787,14 +812,14 @@ export function createSoftwareIdentity(
 ): Promise<PqIdentity & ReceiveCapability>;
 export function assertIdentityCapabilities(
   identity: unknown,
-  capabilities: Array<'signMessage' | 'signDigest' | 'openReply' | 'decapsulate'>,
+  capabilities: Array<'signMessage' | 'signDigest' | 'openReply' | 'decapsulate' | 'openPayload'>,
 ): void;
 export type AnyDepinRpcContext = DepinRpcContext | DepinRpcContextPQ;
 /** The identity a flow needs under a context: HolderIdentity (classic) or PqModeIdentity (PQ mode). */
 export type DepinIdentityFor<C extends AnyDepinRpcContext> = C extends DepinRpcContextPQ ? PqModeIdentity : HolderIdentity;
-/** Reading format 4 also needs the reception key. */
+/** Reading format 4 also needs the reception key, or an opener that keeps it. */
 export type DepinReaderFor<C extends AnyDepinRpcContext> = C extends DepinRpcContextPQ
-  ? PqModeIdentity & Pick<ReceiveCapability, 'kemPublicKey' | 'decapsulate'>
+  ? PqModeIdentity & (Pick<ReceiveCapability, 'kemPublicKey' | 'decapsulate'> | { openPayload: OpenPayload })
   : HolderIdentity;
 /** A verified context of either mode; a protocol 7 context runs the call sealed to the pool (callDepinRpcPQ). */
 export interface DepinCallParams<C extends AnyDepinRpcContext = DepinRpcContext> {
@@ -835,7 +860,7 @@ export interface ReceiveMessagesResult<C extends AnyDepinRpcContext = DepinRpcCo
   membershipChanged: boolean;
   raw: Record<string, unknown>;
 }
-/** Under a PQ context only format 4 messages are shown (`ok`); the identity needs `decapsulate`. */
+/** Under a PQ context only format 4 messages are shown (`ok`); the identity needs `decapsulate` or `openPayload`. */
 export function receiveDepinMessages<C extends AnyDepinRpcContext = DepinRpcContext>(
   params: FlowParams<C> & {
     identity: DepinReaderFor<C>;
